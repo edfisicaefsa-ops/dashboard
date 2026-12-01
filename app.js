@@ -1234,38 +1234,183 @@ async function renderAssignmentsTab(main) {
  * ========================================================================= */
 
 async function renderClassroomsTab(main) {
-  const classrooms = await apiPost('listClassrooms', {}, { block: false });
+  const [classrooms, students] = await Promise.all([
+    apiPost('listClassrooms', {}, { block: false }),
+    apiPost('listStudents', {}, { block: false })
+  ]);
   state.cache.classrooms = classrooms;
+  state.cache.students = students;
+
+  const countByAula = {};
+  students.forEach(s => {
+    if (!s.ID_Aula) return;
+    countByAula[s.ID_Aula] = (countByAula[s.ID_Aula] || 0) + 1;
+  });
 
   main.innerHTML = `
     <div class="stack-md">
       ${renderSectionHeader('5. Aulas')}
       <button type="button" class="btn btn-primary" id="btn-new-aula">+ Nueva Aula</button>
       <div class="stack-sm">
-        ${classrooms.map(c => `
-          <div class="list-item">
-            <div class="item-main">
-              <div class="item-title">Aula ${escapeHtml(c.Nombre_Aula)} <span class="item-meta">(${escapeHtml(c.ID_Aula)})</span></div>
-              <div class="item-meta">Especialidad: <strong>${escapeHtml(c.Especialidad)}</strong></div>
+        ${classrooms.map(c => {
+          const totalAl = countByAula[c.ID_Aula] || 0;
+          return `
+            <div class="list-item clickable" data-open-aula="${escapeAttr(c.ID_Aula)}">
+              <div class="item-main">
+                <div class="item-title">Aula ${escapeHtml(c.Nombre_Aula)} <span class="item-meta">(${escapeHtml(c.ID_Aula)})</span></div>
+                <div class="item-meta">Especialidad: <strong>${escapeHtml(c.Especialidad)}</strong> · Alumnos: <strong>${totalAl}</strong></div>
+              </div>
+              <div class="row-gap">
+                <span class="badge ${c.Activa === 'SI' ? 'badge-ok' : 'badge-bad'}">${c.Activa === 'SI' ? 'Activa' : 'Inactiva'}</span>
+                <button type="button" class="btn btn-secondary btn-sm" data-edit-aula="${escapeAttr(c.ID_Aula)}">Editar</button>
+              </div>
             </div>
-            <div class="row-gap">
-              <span class="badge ${c.Activa === 'SI' ? 'badge-ok' : 'badge-bad'}">${c.Activa === 'SI' ? 'Activa' : 'Inactiva'}</span>
-              <button type="button" class="btn btn-secondary btn-sm" data-edit-aula="${escapeAttr(c.ID_Aula)}">Editar</button>
-            </div>
-          </div>
-        `).join('')}
+          `;
+        }).join('')}
       </div>
     </div>
   `;
 
   bindBackToHomeButtons(main);
   document.getElementById('btn-new-aula').addEventListener('click', () => openClassroomForm(null));
+
+  main.querySelectorAll('[data-open-aula]').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('[data-edit-aula]')) return;
+      const found = state.cache.classrooms.find(x => x.ID_Aula === row.dataset.openAula);
+      if (found) openClassroomStudentsModal(found);
+    });
+  });
+
   main.querySelectorAll('[data-edit-aula]').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
       const found = state.cache.classrooms.find(x => x.ID_Aula === btn.dataset.editAula);
       openClassroomForm(found || null);
     });
   });
+}
+
+async function openClassroomStudentsModal(aula) {
+  openModal(`Aula ${aula.Nombre_Aula} · Aspirantes`, '<div class="card">Cargando alumnos del aula...</div>');
+
+  const refreshModalList = async () => {
+    const allStudents = await apiPost('listStudents', {}, { block: false });
+    state.cache.students = allStudents;
+
+    const aulaStudents = allStudents
+      .filter(s => String(s.ID_Aula || '').trim() === String(aula.ID_Aula || '').trim())
+      .sort(sortByApellidoNombre);
+
+    const headers = ['#', 'LP', 'Apellido', 'Nombre', 'Género', 'Especialidad', 'Estado'];
+    const exportRows = aulaStudents.map((s, idx) => [
+      idx + 1,
+      s.LP,
+      s.Apellido,
+      s.Nombre,
+      s.Genero || '-',
+      s.Especialidad || aula.Especialidad || '-',
+      s.Estado || 'Alta'
+    ]);
+
+    const extraHeaderLines = [
+      `Aula: ${aula.Nombre_Aula} (${aula.ID_Aula}) · Especialidad: ${aula.Especialidad || '-'}`,
+      `Total de aspirantes en el aula: ${aulaStudents.length}`
+    ];
+    const safeBase = `Alumnos_Aula_${aula.Nombre_Aula}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+    openModal(`Aula ${aula.Nombre_Aula} (${aula.Especialidad}) · ${aulaStudents.length} alumno(s)`, `
+      <div class="stack-md">
+        <div class="row-gap" style="justify-content:space-between;">
+          <div class="item-meta">Aspirantes asignados a esta aula: <strong>${aulaStudents.length}</strong></div>
+          <div class="row-gap">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-aula-excel">Exportar Excel</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-aula-pdf">Exportar PDF</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>LP</th>
+                <th>Apellido y Nombre</th>
+                <th>Género</th>
+                <th>Estado</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${aulaStudents.map((s, i) => {
+                const isBaja = String(s.Estado || '').toLowerCase() === 'baja';
+                return `
+                  <tr>
+                    <td>${i + 1}</td>
+                    <td>${escapeHtml(s.LP)}</td>
+                    <td><strong>${escapeHtml(s.Apellido)}</strong>, ${escapeHtml(s.Nombre)}</td>
+                    <td>${escapeHtml(s.Genero || '-')}</td>
+                    <td><span class="badge ${isBaja ? 'badge-bad' : 'badge-ok'}">${escapeHtml(s.Estado || 'Alta')}</span></td>
+                    <td>
+                      <button type="button" class="btn btn-danger-outline btn-sm" data-unassign-lp="${escapeAttr(s.LP)}">
+                        Desasignar
+                      </button>
+                    </td>
+                  </tr>
+                `;
+              }).join('') || '<tr><td colspan="6">No hay aspirantes asignados a esta aula.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `);
+
+    document.getElementById('btn-exp-aula-excel').addEventListener('click', () => {
+      exportTableToExcel(safeBase, [...getSchoolHeaderLines(), ...extraHeaderLines], headers, exportRows);
+    });
+
+    document.getElementById('btn-exp-aula-pdf').addEventListener('click', () => {
+      exportTableToPdf(`Alumnos · Aula ${aula.Nombre_Aula}`, [...getSchoolHeaderLines(), ...extraHeaderLines], headers, exportRows);
+    });
+
+    document.querySelectorAll('[data-unassign-lp]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const lp = btn.dataset.unassignLp;
+        const st = aulaStudents.find(x => x.LP === lp);
+        if (!st) return;
+        if (!confirm(`¿Desasignar a ${st.Apellido}, ${st.Nombre} (LP ${st.LP}) del Aula ${aula.Nombre_Aula}?`)) {
+          return;
+        }
+        btn.disabled = true;
+        try {
+          await apiPost('saveStudent', {
+            originalLp: st.LP,
+            student: {
+              LP: st.LP,
+              Apellido: st.Apellido,
+              Nombre: st.Nombre,
+              ID_Aula: '',
+              Especialidad: st.Especialidad || '',
+              Genero: st.Genero || '',
+              Estado: st.Estado || 'Alta'
+            }
+          }, { blockerText: 'Desasignando aspirante...' });
+          showToast(`Aspirante LP ${st.LP} desasignado del aula.`, 'success');
+          await refreshModalList();
+          renderCurrentTab();
+        } catch (err) {
+          showToast(err.message, 'error');
+          btn.disabled = false;
+        }
+      });
+    });
+  };
+
+  try {
+    await refreshModalList();
+  } catch (err) {
+    openModal('Error', `<div class="card">${escapeHtml(err.message)}</div>`);
+  }
 }
 
 function openClassroomForm(aula) {
@@ -1332,7 +1477,6 @@ function openClassroomForm(aula) {
     });
   }
 }
-
 /* =========================================================================
  * 6. MATERIAS
  * ========================================================================= */
