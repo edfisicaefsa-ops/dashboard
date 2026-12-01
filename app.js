@@ -1013,7 +1013,7 @@ async function openStudentDetail(lp) {
            <div class="card-title">Materias que debe rendir a final</div>
            <ul class="stack-sm" style="margin:0; padding-left:18px;">
              ${info.pendingFinals.map(f => `
-               <li><strong>${escapeHtml(f.Nombre_Materia)}</strong> (${escapeHtml(f.Regimen)}) — ${escapeHtml(f.motivoFinal)}</li>
+               <li><strong>${escapeHtml(f.Nombre_Materia)}</strong> (${escapeHtml(f.Regimen)}) · Prof: ${escapeHtml(f.Profesor || 'Sin asignar')} — ${escapeHtml(f.motivoFinal)}</li>
              `).join('')}
            </ul>
          </div>`
@@ -1021,11 +1021,41 @@ async function openStudentDetail(lp) {
 
     const fmt = v => (v === '' || v === null || v === undefined ? '-' : v);
 
+    const headers = ['Materia', 'Profesor', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'Estado'];
+    const exportRows = (info.subjects || []).map(sub => [
+      sub.Nombre_Materia,
+      sub.Profesor || 'Sin asignar',
+      fmt(sub.P1_N1),
+      fmt(sub.P1_N2),
+      fmt(sub.P1_Rec),
+      fmt(sub.Prom_P1),
+      fmt(sub.P2_N1),
+      fmt(sub.P2_N2),
+      fmt(sub.P2_Rec),
+      fmt(sub.Prom_P2),
+      fmt(sub.Prom_Final),
+      sub.estado
+    ]);
+
+    const extraHeaderLines = [
+      `Aspirante: ${st.Apellido}, ${st.Nombre} · LP ${st.LP}`,
+      `Aula: ${st.Nombre_Aula} · Especialidad: ${st.Especialidad || '-'} · Estado: ${st.Estado || 'Alta'}`
+    ];
+    const safeBase = `Boletin_${st.Apellido}_${st.LP}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
     openModal(`${st.Apellido}, ${st.Nombre} · LP ${st.LP}`, `
       <div class="stack-md">
         <div class="card">
-          <div><strong>Aula:</strong> ${escapeHtml(st.Nombre_Aula)} · <strong>Especialidad:</strong> ${escapeHtml(st.Especialidad)} · <strong>Estado:</strong> ${escapeHtml(st.Estado)}</div>
-          <div style="margin-top:8px;">${statusBadge}</div>
+          <div class="row-gap" style="justify-content:space-between;">
+            <div>
+              <div><strong>Aula:</strong> ${escapeHtml(st.Nombre_Aula)} · <strong>Especialidad:</strong> ${escapeHtml(st.Especialidad)} · <strong>Estado:</strong> ${escapeHtml(st.Estado)}</div>
+              <div style="margin-top:8px;">${statusBadge}</div>
+            </div>
+            <div class="row-gap">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-student-excel">Exportar Excel</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-student-pdf">Exportar PDF</button>
+            </div>
+          </div>
         </div>
         ${finalsHtml}
         <div class="table-wrap">
@@ -1033,6 +1063,7 @@ async function openStudentDetail(lp) {
             <thead>
               <tr>
                 <th>Materia</th>
+                <th>Profesor</th>
                 <th>P1 N1</th>
                 <th>P1 N2</th>
                 <th>P1 Rec</th>
@@ -1049,6 +1080,7 @@ async function openStudentDetail(lp) {
               ${info.subjects.map(sub => `
                 <tr>
                   <td><strong>${escapeHtml(sub.Nombre_Materia)}</strong></td>
+                  <td>${escapeHtml(sub.Profesor || 'Sin asignar')}</td>
                   <td>${fmt(sub.P1_N1)}</td>
                   <td>${fmt(sub.P1_N2)}</td>
                   <td>${fmt(sub.P1_Rec)}</td>
@@ -1066,11 +1098,18 @@ async function openStudentDetail(lp) {
         </div>
       </div>
     `);
+
+    document.getElementById('btn-exp-student-excel').addEventListener('click', () => {
+      exportTableToExcel(safeBase, [...getSchoolHeaderLines(), ...extraHeaderLines], headers, exportRows);
+    });
+
+    document.getElementById('btn-exp-student-pdf').addEventListener('click', () => {
+      exportTableToPdf(`Detalle · ${st.Apellido}, ${st.Nombre} (LP ${st.LP})`, [...getSchoolHeaderLines(), ...extraHeaderLines], headers, exportRows);
+    });
   } catch (err) {
     openModal('Error', `<div class="card">${escapeHtml(err.message)}</div>`);
   }
 }
-
 function openBulkStudentsModal() {
   openModal('Carga Masiva de Aspirantes', `
     <form id="bulk-student-form" class="stack-md">
