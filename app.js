@@ -17,6 +17,8 @@ const state = {
   reportPage: 1,
   studentPage: 1,
   selectedChaperoAulaId: '',
+  selectedAttendanceAulaId: '',
+  bedelDraft: [],
   cache: {
     users: [],
     classrooms: [],
@@ -24,7 +26,8 @@ const state = {
     students: [],
     assignments: [],
     config: {},
-    reports: null
+    reports: null,
+    attendanceOverview: null
   },
   profSelection: {
     idAula: '',
@@ -237,6 +240,14 @@ function formatNowDateTime() {
   });
 }
 
+function getTodayDateInputValue() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 /* =========================================================================
  * AUTENTICACIÓN, POPUP TRANSPARENTE DE RECUPERACIÓN Y SHELL
  * ========================================================================= */
@@ -274,6 +285,8 @@ function openForgotPasswordModal() {
 
 function logout() {
   state.session = null;
+  state.bedelDraft = [];
+  state.selectedAttendanceAulaId = '';
   sessionStorage.removeItem(SESSION_KEY);
   document.getElementById('btn-change-password').classList.add('hidden');
   document.getElementById('app-shell').classList.add('hidden');
@@ -287,8 +300,11 @@ async function enterApp() {
   document.getElementById('app-shell').classList.remove('hidden');
 
   const u = state.session;
-  const isAdmin = String(u.Rol || '').toLowerCase() === 'admin';
-  document.getElementById('topbar-user').textContent = `${u.Apellido}, ${u.Nombre} (LP ${u.LP}) · ${u.Rol.toUpperCase()}`;
+  const rol = String(u.Rol || '').toLowerCase();
+  const isAdmin = rol === 'admin';
+  const isBedel = rol === 'bedel';
+
+  document.getElementById('topbar-user').textContent = `${u.Apellido}, ${u.Nombre} (LP ${u.LP}) · ${rol.toUpperCase()}`;
 
   const btnChangePwd = document.getElementById('btn-change-password');
   if (isAdmin) {
@@ -308,7 +324,7 @@ async function enterApp() {
 
   const isClosed = String(state.cache.config.Plataforma_Cerrada || 'NO').toUpperCase() === 'SI';
   const lockBanner = document.getElementById('lock-banner');
-  if (isClosed && !isAdmin) {
+  if (isClosed && !isAdmin && !isBedel) {
     lockBanner.classList.remove('hidden');
   } else {
     lockBanner.classList.add('hidden');
@@ -317,7 +333,13 @@ async function enterApp() {
   document.getElementById('admin-nav').classList.add('hidden');
   document.getElementById('prof-nav').classList.add('hidden');
 
-  switchTab(isAdmin ? 'home' : 'prof-notas');
+  if (isBedel) {
+    switchTab('bedel-presentismo');
+  } else if (isAdmin) {
+    switchTab('home');
+  } else {
+    switchTab('prof-notas');
+  }
 }
 
 function switchTab(tabName) {
@@ -326,6 +348,9 @@ function switchTab(tabName) {
   state.studentPage = 1;
   if (tabName !== 'chapero') {
     state.selectedChaperoAulaId = '';
+  }
+  if (tabName !== 'presentismo') {
+    state.selectedAttendanceAulaId = '';
   }
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
@@ -368,6 +393,8 @@ async function renderCurrentTab() {
       case 'asignaciones': return await renderAssignmentsTab(main);
       case 'aulas': return await renderClassroomsTab(main);
       case 'materias': return await renderSubjectsTab(main);
+      case 'presentismo': return await renderPresentismoAdminTab(main);
+      case 'bedel-presentismo': return await renderBedelWorkspaceTab(main);
       case 'chapero': return await renderChaperoTab(main);
       case 'prof-notas': return await renderGradesTab(main);
       case 'prof-password': return renderProfessorChangePasswordTab(main);
@@ -386,16 +413,17 @@ function renderAdminHomeTab(main) {
   const ciclo = state.cache.config.Ciclo_Lectivo || new Date().getFullYear();
 
   const sections = [
-    { tab: 'usuarios', title: '1. Usuarios', desc: 'Altas, bajas, correos, teléfonos y credenciales' },
+    { tab: 'usuarios', title: '1. Usuarios', desc: 'Altas, bajas, correos, teléfonos y credenciales (admin, profesor, bedel)' },
     { tab: 'profesores', title: '2. Profesores', desc: 'Buscar por apellido, ver y exportar designaciones' },
-    { tab: 'alumnos', title: '3. Alumnos', desc: 'Altas/bajas, filtros, carga masiva y detalle' },
+    { tab: 'alumnos', title: '3. Alumnos', desc: 'Altas/bajas, filtros, carga masiva y detalle con profesor' },
     { tab: 'asignaciones', title: '4. Asignaciones', desc: 'Vincular profesor, aula y materia' },
     { tab: 'aulas', title: '5. Aulas', desc: 'Gestión de divisiones y especialidades' },
     { tab: 'materias', title: '6. Materias', desc: 'Asignaturas, régimen, promoción y especialidades' },
     { tab: 'reportes', title: '7. Reportes', desc: 'Promocionales, mérito, dragoneantes, faltantes y bajas' },
     { tab: 'config', title: '8. Configuración', desc: 'Escudo, horarios, recuperación, exportar año y blanqueo' },
     { tab: 'chapero', title: '9. Chapero', desc: 'Horarios semanales por aula y exportación PDF' },
-    { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Cargar notas por aula y materia y exportar planillas' }
+    { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Cargar notas por aula y materia y exportar planillas' },
+    { tab: 'presentismo', title: '11. Presentismo', desc: 'Ausencias por aula, bedel/sub-bedel e informe por fecha' }
   ];
 
   main.innerHTML = `
@@ -423,12 +451,16 @@ function renderAdminHomeTab(main) {
 }
 
 function renderProfessorChangePasswordTab(main) {
+  const rol = String((state.session && state.session.Rol) || '').toLowerCase();
+  const backTab = rol === 'bedel' ? 'bedel-presentismo' : 'prof-notas';
+  const backLabel = rol === 'bedel' ? 'Volver a Presentismo' : 'Volver a Carga de calificaciones';
+
   main.innerHTML = `
     <div class="stack-md">
       ${renderSectionHeader('Cambiar Contraseña', {
         backAction: true,
         backId: 'btn-back-to-prof-grades',
-        backLabel: 'Volver a Carga de calificaciones'
+        backLabel
       })}
       <form id="prof-change-pwd-form" class="card stack-md" style="max-width:460px;">
         <div class="card-title">Actualizar mi contraseña</div>
@@ -449,7 +481,7 @@ function renderProfessorChangePasswordTab(main) {
     </div>
   `;
 
-  document.getElementById('btn-back-to-prof-grades').addEventListener('click', () => switchTab('prof-notas'));
+  document.getElementById('btn-back-to-prof-grades').addEventListener('click', () => switchTab(backTab));
 
   document.getElementById('prof-change-pwd-form').addEventListener('submit', async e => {
     e.preventDefault();
@@ -539,7 +571,7 @@ async function renderUsersTab(main) {
           <div class="list-item">
             <div class="item-main">
               <div class="item-title">${escapeHtml(u.Apellido)}, ${escapeHtml(u.Nombre)} · LP ${escapeHtml(u.LP)}</div>
-              <div class="item-meta">Usuario: <strong>${escapeHtml(u.Usuario)}</strong> · Rol: ${escapeHtml(u.Rol)}${u.Email ? ` · Correo: ${escapeHtml(u.Email)}` : ' · Sin correo'}${u.Telefono ? ` · Teléfono: ${escapeHtml(u.Telefono)}` : ''}</div>
+              <div class="item-meta">Usuario: <strong>${escapeHtml(u.Usuario)}</strong> · Rol: <strong>${escapeHtml(u.Rol)}</strong>${u.Email ? ` · Correo: ${escapeHtml(u.Email)}` : ' · Sin correo'}${u.Telefono ? ` · Teléfono: ${escapeHtml(u.Telefono)}` : ''}</div>
             </div>
             <div class="row-gap">
               <span class="badge ${u.Activo === 'SI' ? 'badge-ok' : 'badge-bad'}">${u.Activo === 'SI' ? 'Activo' : 'Inactivo'}</span>
@@ -586,7 +618,7 @@ function openUserForm(user) {
         </div>
         <div class="field">
           <label>Correo Electrónico</label>
-          <input name="Email" type="email" value="${escapeAttr(user ? (user.Email || '') : '')}" placeholder="profesor@institucion.edu.ar" />
+          <input name="Email" type="email" value="${escapeAttr(user ? (user.Email || '') : '')}" placeholder="usuario@institucion.edu.ar" />
         </div>
         <div class="field">
           <label>Teléfono</label>
@@ -602,6 +634,7 @@ function openUserForm(user) {
           <label>Rol</label>
           <select name="Rol">
             <option value="profesor" ${user && user.Rol === 'profesor' ? 'selected' : ''}>profesor</option>
+            <option value="bedel" ${user && user.Rol === 'bedel' ? 'selected' : ''}>bedel</option>
             <option value="admin" ${user && user.Rol === 'admin' ? 'selected' : ''}>admin</option>
           </select>
         </div>
@@ -1110,6 +1143,7 @@ async function openStudentDetail(lp) {
     openModal('Error', `<div class="card">${escapeHtml(err.message)}</div>`);
   }
 }
+
 function openBulkStudentsModal() {
   openModal('Carga Masiva de Aspirantes', `
     <form id="bulk-student-form" class="stack-md">
@@ -1516,6 +1550,7 @@ function openClassroomForm(aula) {
     });
   }
 }
+
 /* =========================================================================
  * 6. MATERIAS
  * ========================================================================= */
@@ -1649,6 +1684,551 @@ function openSubjectForm(mat) {
         delBtn.disabled = false;
       }
     });
+  }
+}
+
+/* =========================================================================
+ * 11. PRESENTISMO · VISTA DE BEDEL / SUB-BEDEL (BORRADOR + GUARDAR)
+ * ========================================================================= */
+
+async function renderBedelWorkspaceTab(main) {
+  const info = await apiPost('getBedelWorkspace', {}, { blockerText: 'Cargando aula asignada...' });
+  const aula = info.classroom;
+  const students = (info.students || []).slice().sort(sortByApellidoNombre);
+  const today = info.today || getTodayDateInputValue();
+
+  main.innerHTML = `
+    <div class="stack-md">
+      ${renderSectionHeader(`Presentismo · Aula ${aula.Nombre_Aula} (${aula.Especialidad})`)}
+
+      <div class="card">
+        <div class="row-gap" style="justify-content:space-between;">
+          <div>
+            <div class="card-title" style="margin:0;">Puesto asignado: ${escapeHtml(info.rolPuesto)}</div>
+            <div class="item-meta">Fecha del parte: <strong>${escapeHtml(today)}</strong> · Aspirantes activos en aula: <strong>${students.length}</strong></div>
+          </div>
+          <span class="badge badge-ok">${students.length} de Alta</span>
+        </div>
+      </div>
+
+      <div class="card stack-md">
+        <div class="card-title" style="margin:0;">Cargar ausencia al listado (Borrador)</div>
+        <form id="bedel-draft-form" class="row-gap" style="align-items:flex-end;">
+          <div class="field" style="flex:2; min-width:220px;">
+            <label for="bedel-student-select">Aspirante de Alta</label>
+            <select id="bedel-student-select" required>
+              <option value="">-- Seleccionar aspirante --</option>
+              ${students.map(s => `
+                <option value="${escapeAttr(s.LP)}">${escapeHtml(s.Apellido)}, ${escapeHtml(s.Nombre)} (LP ${escapeHtml(s.LP)})</option>
+              `).join('')}
+            </select>
+          </div>
+          <div class="field" style="flex:3; min-width:220px;">
+            <label for="bedel-motivo-input">Motivo de la ausencia</label>
+            <input id="bedel-motivo-input" type="text" required placeholder="Ej. Parte médico, comisión, particular..." />
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-bedel-add">Agregar</button>
+        </form>
+      </div>
+
+      <div class="card stack-md">
+        <div class="row-gap" style="justify-content:space-between;">
+          <div class="card-title" style="margin:0;">Listado en pantalla antes de guardar (<span id="bedel-draft-count">${state.bedelDraft.length}</span>)</div>
+          <button type="button" class="btn btn-success" id="btn-bedel-save" ${state.bedelDraft.length === 0 ? 'disabled' : ''}>Guardar</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>LP</th>
+                <th>Apellido y Nombre</th>
+                <th>Aula</th>
+                <th>Motivo</th>
+                <th>Acción</th>
+              </tr>
+            </thead>
+            <tbody id="bedel-draft-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card stack-md">
+        <div class="card-title" style="margin:0;">Registradas hoy (${escapeHtml(today)}) en la planilla</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>LP</th>
+                <th>Apellido y Nombre</th>
+                <th>Aula</th>
+                <th>Motivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${(info.savedToday || []).map(r => `
+                <tr>
+                  <td>${escapeHtml(r.Fecha)}</td>
+                  <td>${escapeHtml(r.LP)}</td>
+                  <td>${escapeHtml(r.Apellido_Nombre)}</td>
+                  <td>${escapeHtml(r.Nombre_Aula)}</td>
+                  <td>${escapeHtml(r.Motivo)}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="5">Todavía no hay ausencias guardadas hoy.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const renderDraftRows = () => {
+    const tbody = document.getElementById('bedel-draft-tbody');
+    const countEl = document.getElementById('bedel-draft-count');
+    const saveBtn = document.getElementById('btn-bedel-save');
+    if (countEl) countEl.textContent = String(state.bedelDraft.length);
+    if (saveBtn) saveBtn.disabled = state.bedelDraft.length === 0;
+    if (!tbody) return;
+
+    if (state.bedelDraft.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6">Agregá filas con el botón Agregar y luego presioná Guardar.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = state.bedelDraft.map((item, idx) => `
+      <tr>
+        <td>${escapeHtml(item.Fecha)}</td>
+        <td>${escapeHtml(item.LP)}</td>
+        <td>${escapeHtml(item.Apellido_Nombre)}</td>
+        <td>${escapeHtml(item.Nombre_Aula)}</td>
+        <td>${escapeHtml(item.Motivo)}</td>
+        <td>
+          <button type="button" class="btn btn-danger-outline btn-sm" data-remove-draft="${idx}">Eliminar</button>
+        </td>
+      </tr>
+    `).join('');
+
+    tbody.querySelectorAll('[data-remove-draft]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.removeDraft);
+        state.bedelDraft.splice(idx, 1);
+        renderDraftRows();
+      });
+    });
+  };
+
+  renderDraftRows();
+
+  document.getElementById('bedel-draft-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const sel = document.getElementById('bedel-student-select');
+    const motInput = document.getElementById('bedel-motivo-input');
+    const lp = sel.value;
+    const motivo = motInput.value.trim();
+
+    if (!lp) {
+      showToast('Seleccione un aspirante.', 'error');
+      return;
+    }
+    if (!motivo) {
+      showToast('Ingrese el motivo de la ausencia.', 'error');
+      return;
+    }
+
+    const st = students.find(s => s.LP === lp);
+    if (!st) return;
+
+    state.bedelDraft.push({
+      Fecha: today,
+      LP: st.LP,
+      Apellido_Nombre: `${st.Apellido}, ${st.Nombre}`,
+      ID_Aula: aula.ID_Aula,
+      Nombre_Aula: aula.Nombre_Aula,
+      Motivo: motivo
+    });
+
+    sel.value = '';
+    motInput.value = '';
+    motInput.focus();
+    renderDraftRows();
+  });
+
+  document.getElementById('btn-bedel-save').addEventListener('click', async () => {
+    if (state.bedelDraft.length === 0) return;
+    const saveBtn = document.getElementById('btn-bedel-save');
+    saveBtn.disabled = true;
+    try {
+      const res = await apiPost('saveAttendanceBatch', {
+        LP_Bedel: state.session.LP,
+        items: state.bedelDraft
+      }, { blockerText: 'Guardando ausencias...' });
+      state.bedelDraft = [];
+      showToast(`Se guardaron ${res.savedCount} ausencia(s) en Presentismo.`, 'success');
+      await renderBedelWorkspaceTab(main);
+    } catch (err) {
+      showToast(err.message, 'error');
+      saveBtn.disabled = false;
+    }
+  });
+}
+
+/* =========================================================================
+ * 11. PRESENTISMO · VISTA DE ADMIN (AULAS, BEDEL/SUB-BEDEL, INFORME POR FECHA)
+ * ========================================================================= */
+
+async function renderPresentismoAdminTab(main) {
+  const overview = await apiPost('getAttendanceOverview', {}, { blockerText: 'Cargando presentismo...' });
+  state.cache.attendanceOverview = overview;
+  const aulas = overview.classrooms || [];
+  const bedelUsers = overview.bedelUsers || [];
+  const defaultDate = (overview.availableDates && overview.availableDates[0]) || getTodayDateInputValue();
+
+  if (!state.selectedAttendanceAulaId) {
+    main.innerHTML = `
+      <div class="stack-md">
+        ${renderSectionHeader('11. Presentismo')}
+
+        <div class="card stack-md">
+          <div class="card-title" style="margin:0;">Informe de ausentismo por fecha</div>
+          <form id="attendance-date-form" class="row-gap" style="align-items:flex-end;">
+            <div class="field" style="min-width:170px;">
+              <label for="att-rep-fecha">Fecha</label>
+              <input id="att-rep-fecha" type="date" value="${escapeAttr(defaultDate)}" required />
+            </div>
+            <div class="field" style="min-width:220px;">
+              <label for="att-rep-alcance">Aula</label>
+              <select id="att-rep-alcance">
+                <option value="ALL">Todas las aulas</option>
+                ${aulas.map(a => `
+                  <option value="${escapeAttr(a.ID_Aula)}">Aula ${escapeHtml(a.Nombre_Aula)} (${escapeHtml(a.Especialidad)})</option>
+                `).join('')}
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary">Ver informe por fecha</button>
+          </form>
+        </div>
+
+        <div class="card stack-md">
+          <div class="card-title" style="margin:0;">Aulas</div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px;">
+            ${aulas.map(a => `
+              <button type="button" class="card stack-sm home-card-btn" data-att-aula="${escapeAttr(a.ID_Aula)}">
+                <div class="item-title">Aula ${escapeHtml(a.Nombre_Aula)}</div>
+                <div class="item-meta">Especialidad: <strong>${escapeHtml(a.Especialidad)}</strong></div>
+                <div class="item-meta">Bedel: <strong>${escapeHtml(a.Nombre_Bedel || 'Sin asignar')}</strong></div>
+                <div class="item-meta">Sub-bedel: <strong>${escapeHtml(a.Nombre_Subbedel || 'Sin asignar')}</strong></div>
+                <div class="item-meta">Ausencias: <strong>${a.totalAusencias}</strong></div>
+              </button>
+            `).join('') || '<div class="item-meta">No hay aulas cargadas.</div>'}
+          </div>
+        </div>
+      </div>
+    `;
+
+    bindBackToHomeButtons(main);
+
+    document.getElementById('attendance-date-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const fecha = document.getElementById('att-rep-fecha').value;
+      const idAula = document.getElementById('att-rep-alcance').value;
+      openAttendanceByDateModal(fecha, idAula);
+    });
+
+    main.querySelectorAll('[data-att-aula]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.selectedAttendanceAulaId = btn.dataset.attAula;
+        renderCurrentTab();
+      });
+    });
+    return;
+  }
+
+  const detail = await apiPost('getAttendanceClassroomDetail', { ID_Aula: state.selectedAttendanceAulaId }, { blockerText: 'Cargando ausencias del aula...' });
+  const aula = detail.classroom;
+  const records = detail.records || [];
+  const studentsSummary = detail.studentsSummary || [];
+  const defaultAulaDate = (records[0] && records[0].Fecha) || getTodayDateInputValue();
+
+  main.innerHTML = `
+    <div class="stack-md">
+      ${renderSectionHeader(`11. Presentismo · Aula ${aula.Nombre_Aula} (${aula.Especialidad})`, {
+        backAction: true,
+        backId: 'btn-back-att-aulas',
+        backLabel: 'Volver a Aulas de Presentismo'
+      })}
+
+      <div class="card">
+        <div class="row-gap" style="justify-content:space-between;">
+          <div>
+            <div><strong>Bedel:</strong> ${escapeHtml(aula.Nombre_Bedel || 'Sin asignar')} ${aula.LP_Bedel ? `(LP ${escapeHtml(aula.LP_Bedel)})` : ''}</div>
+            <div><strong>Sub-bedel:</strong> ${escapeHtml(aula.Nombre_Subbedel || 'Sin asignar')} ${aula.LP_Subbedel ? `(LP ${escapeHtml(aula.LP_Subbedel)})` : ''}</div>
+          </div>
+          <div class="row-gap">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-assign-bedel">Asignar Bedel</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-assign-subbedel">Asignar Sub-bedel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card stack-md">
+        <div class="card-title" style="margin:0;">Informe por fecha de esta aula</div>
+        <div class="row-gap" style="align-items:flex-end;">
+          <div class="field" style="min-width:170px;">
+            <label for="aula-att-date">Fecha</label>
+            <input id="aula-att-date" type="date" value="${escapeAttr(defaultAulaDate)}" />
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-aula-att-date">Consultar fecha</button>
+        </div>
+      </div>
+
+      <div class="card stack-md">
+        <div class="card-title" style="margin:0;">Aspirantes registrados con ausencias (clic para ver acumulado y exportar)</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>LP</th>
+                <th>Apellido y Nombre</th>
+                <th>Acumulado de faltas</th>
+                <th>Última fecha</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${studentsSummary.map(s => `
+                <tr class="clickable" data-open-student-att="${escapeAttr(s.LP)}">
+                  <td>${escapeHtml(s.LP)}</td>
+                  <td><strong>${escapeHtml(s.Apellido_Nombre)}</strong></td>
+                  <td><span class="badge badge-warn">${s.totalFaltas}</span></td>
+                  <td>${escapeHtml(s.ultimaFecha || '-')}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="4">Sin aspirantes con ausencias en esta aula.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card stack-md">
+        <div class="card-title" style="margin:0;">Detalle de ausencias a lo largo de los días (${records.length})</div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>LP</th>
+                <th>Apellido y Nombre</th>
+                <th>Motivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${records.map(r => `
+                <tr class="clickable" data-open-student-att="${escapeAttr(r.LP)}">
+                  <td>${escapeHtml(r.Fecha)}</td>
+                  <td>${escapeHtml(r.LP)}</td>
+                  <td>${escapeHtml(r.Apellido_Nombre)}</td>
+                  <td>${escapeHtml(r.Motivo)}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="4">No hay ausencias registradas en esta aula.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-back-att-aulas').addEventListener('click', () => {
+    state.selectedAttendanceAulaId = '';
+    renderCurrentTab();
+  });
+
+  document.getElementById('btn-assign-bedel').addEventListener('click', () => {
+    openAssignBedelModal(aula, 'bedel', bedelUsers, () => renderCurrentTab());
+  });
+
+  document.getElementById('btn-assign-subbedel').addEventListener('click', () => {
+    openAssignBedelModal(aula, 'subbedel', bedelUsers, () => renderCurrentTab());
+  });
+
+  document.getElementById('btn-aula-att-date').addEventListener('click', () => {
+    const f = document.getElementById('aula-att-date').value;
+    openAttendanceByDateModal(f, aula.ID_Aula);
+  });
+
+  main.querySelectorAll('[data-open-student-att]').forEach(el => {
+    el.addEventListener('click', () => {
+      openStudentAttendanceModal(el.dataset.openStudentAtt);
+    });
+  });
+}
+
+function openAssignBedelModal(aula, slot, bedelUsers, onSaved) {
+  const isSub = slot === 'subbedel';
+  const title = isSub ? `Asignar Sub-bedel · Aula ${aula.Nombre_Aula}` : `Asignar Bedel · Aula ${aula.Nombre_Aula}`;
+  const currentLp = isSub ? aula.LP_Subbedel : aula.LP_Bedel;
+
+  openModal(title, `
+    <form id="assign-bedel-form" class="stack-md">
+      <div class="field">
+        <label for="bedel-user-select">Usuario registrado con rol bedel</label>
+        <select id="bedel-user-select" name="LP_Bedel">
+          <option value="">-- Sin asignar --</option>
+          ${bedelUsers.map(u => `
+            <option value="${escapeAttr(u.LP)}" ${u.LP === currentLp ? 'selected' : ''}>
+              ${escapeHtml(u.Apellido)}, ${escapeHtml(u.Nombre)} (LP ${escapeHtml(u.LP)})
+            </option>
+          `).join('')}
+        </select>
+      </div>
+      <div class="row-gap">
+        <button type="submit" class="btn btn-primary" id="btn-save-bedel-assign">Guardar asignación</button>
+      </div>
+    </form>
+  `);
+
+  document.getElementById('assign-bedel-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = document.getElementById('btn-save-bedel-assign');
+    btn.disabled = true;
+    const selectedLp = document.getElementById('bedel-user-select').value;
+    try {
+      await apiPost('assignClassroomBedel', {
+        ID_Aula: aula.ID_Aula,
+        slot,
+        LP_Bedel: selectedLp
+      }, { blockerText: 'Guardando asignación...' });
+      closeModal();
+      showToast('Asignación guardada.', 'success');
+      if (typeof onSaved === 'function') onSaved();
+    } catch (err) {
+      showToast(err.message, 'error');
+      btn.disabled = false;
+    }
+  });
+}
+
+async function openAttendanceByDateModal(fecha, idAula = 'ALL') {
+  openModal('Informe de Ausentismo por Fecha', '<div class="card">Generando informe...</div>');
+  try {
+    const data = await apiPost('getAttendanceByDateReport', { fecha, ID_Aula: idAula }, { blockerText: 'Consultando fecha...' });
+    const recs = data.records || [];
+    const headers = ['Fecha', 'LP', 'Apellido y Nombre', 'Aula', 'Motivo'];
+    const exportRows = recs.map(r => [r.Fecha, r.LP, r.Apellido_Nombre, r.Nombre_Aula, r.Motivo]);
+    const extraLines = [
+      `Fecha consultada: ${data.fecha}`,
+      `Alcance: ${data.Nombre_Aula}`,
+      `Total de ausencias: ${recs.length}`
+    ];
+    const safeBase = `Ausentismo_${data.fecha}_${data.Nombre_Aula}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+    openModal(`Ausentismo · ${data.fecha} · ${data.Nombre_Aula}`, `
+      <div class="stack-md">
+        <div class="row-gap" style="justify-content:space-between;">
+          <div class="item-meta">Ausencias registradas: <strong>${recs.length}</strong></div>
+          <div class="row-gap">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-date-excel">Exportar Excel</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-date-pdf">Exportar PDF</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>LP</th>
+                <th>Apellido y Nombre</th>
+                <th>Aula</th>
+                <th>Motivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${recs.map(r => `
+                <tr>
+                  <td>${escapeHtml(r.Fecha)}</td>
+                  <td>${escapeHtml(r.LP)}</td>
+                  <td>${escapeHtml(r.Apellido_Nombre)}</td>
+                  <td>${escapeHtml(r.Nombre_Aula)}</td>
+                  <td>${escapeHtml(r.Motivo)}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="5">No hay ausencias registradas para esa fecha.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `);
+
+    document.getElementById('btn-exp-date-excel').addEventListener('click', () => {
+      exportTableToExcel(safeBase, [...getSchoolHeaderLines(), ...extraLines], headers, exportRows);
+    });
+    document.getElementById('btn-exp-date-pdf').addEventListener('click', () => {
+      exportTableToPdf(`Informe de Ausentismo (${data.fecha})`, [...getSchoolHeaderLines(), ...extraLines], headers, exportRows);
+    });
+  } catch (err) {
+    openModal('Error', `<div class="card">${escapeHtml(err.message)}</div>`);
+  }
+}
+
+async function openStudentAttendanceModal(lp) {
+  openModal('Detalle de Ausencias del Aspirante', '<div class="card">Consultando historial...</div>');
+  try {
+    const data = await apiPost('getStudentAttendanceDetail', { LP: lp }, { blockerText: 'Consultando faltas...' });
+    const st = data.student || {};
+    const recs = data.records || [];
+    const fullName = `${st.Apellido || ''}${st.Apellido && st.Nombre ? ', ' : ''}${st.Nombre || ''}`.trim() || `LP ${lp}`;
+
+    const headers = ['Fecha', 'LP', 'Apellido y Nombre', 'Aula', 'Motivo'];
+    const exportRows = recs.map(r => [r.Fecha, r.LP, r.Apellido_Nombre || fullName, r.Nombre_Aula, r.Motivo]);
+    const extraLines = [
+      `Aspirante: ${fullName} · LP ${lp}`,
+      `Aula: ${st.Nombre_Aula || '-'} · Especialidad: ${st.Especialidad || '-'}`,
+      `Acumulado de faltas: ${data.totalFaltas}`
+    ];
+    const safeBase = `Ausencias_${fullName}_${lp}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+    openModal(`${fullName} · LP ${lp}`, `
+      <div class="stack-md">
+        <div class="card">
+          <div class="row-gap" style="justify-content:space-between;">
+            <div>
+              <div><strong>Acumulado de faltas:</strong> <span class="badge badge-warn">${data.totalFaltas}</span></div>
+              <div class="item-meta" style="margin-top:4px;">Aula: ${escapeHtml(st.Nombre_Aula || '-')} · Especialidad: ${escapeHtml(st.Especialidad || '-')}</div>
+            </div>
+            <div class="row-gap">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-st-att-excel">Exportar Excel</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-st-att-pdf">Exportar PDF</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Aula</th>
+                <th>Motivo</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${recs.map(r => `
+                <tr>
+                  <td>${escapeHtml(r.Fecha)}</td>
+                  <td>${escapeHtml(r.Nombre_Aula)}</td>
+                  <td>${escapeHtml(r.Motivo)}</td>
+                </tr>
+              `).join('') || '<tr><td colspan="3">El aspirante no registra ausencias.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `);
+
+    document.getElementById('btn-exp-st-att-excel').addEventListener('click', () => {
+      exportTableToExcel(safeBase, [...getSchoolHeaderLines(), ...extraLines], headers, exportRows);
+    });
+    document.getElementById('btn-exp-st-att-pdf').addEventListener('click', () => {
+      exportTableToPdf(`Detalle de Ausencias · ${fullName} (LP ${lp})`, [...getSchoolHeaderLines(), ...extraLines], headers, exportRows);
+    });
+  } catch (err) {
+    openModal('Error', `<div class="card">${escapeHtml(err.message)}</div>`);
   }
 }
 
@@ -2876,7 +3456,7 @@ async function renderConfigTab(main) {
 
       <div class="card stack-md" style="border-color: var(--danger)">
         <div class="card-title" style="color: #fca5a5">Blanqueo Anual de Ciclo</div>
-        <p class="item-meta">Borra todos los registros de <strong>Alumnos</strong> y <strong>Calificaciones</strong>, conservando Usuarios, Aulas, Materias, Asignaciones, Chapero y Configuración.</p>
+        <p class="item-meta">Borra todos los registros de <strong>Alumnos</strong>, <strong>Calificaciones</strong> y <strong>Presentismo</strong>, conservando Usuarios, Aulas, Materias, Asignaciones, Chapero y Configuración.</p>
         <div class="field">
           <label>Escribí <strong>BLANQUEAR</strong> para confirmar</label>
           <input id="blanqueo-confirm" type="text" placeholder="BLANQUEAR" />
