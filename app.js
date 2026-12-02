@@ -18,6 +18,7 @@ const state = {
   studentPage: 1,
   selectedChaperoAulaId: '',
   selectedAttendanceAulaId: '',
+  selectedGradesAulaId: '',
   bedelDraft: [],
   cache: {
     users: [],
@@ -288,6 +289,7 @@ function logout() {
   state.session = null;
   state.bedelDraft = [];
   state.selectedAttendanceAulaId = '';
+  state.selectedGradesAulaId = '';
   sessionStorage.removeItem(SESSION_KEY);
   document.getElementById('btn-change-password').classList.add('hidden');
   document.getElementById('app-shell').classList.add('hidden');
@@ -353,6 +355,9 @@ function switchTab(tabName) {
   if (tabName !== 'presentismo') {
     state.selectedAttendanceAulaId = '';
   }
+  if (tabName !== 'prof-notas') {
+    state.selectedGradesAulaId = '';
+  }
   document.querySelectorAll('.nav-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -402,6 +407,7 @@ async function renderCurrentTab() {
       case 'prof-password': return renderProfessorChangePasswordTab(main);
       case 'reportes': return await renderReportsTab(main);
       case 'config': return await renderConfigTab(main);
+      case 'exportar-aulas': return await renderExportClassroomsTab(main);
     }
   } catch (err) {
     main.innerHTML = `${renderSectionHeader('Error')}<div class="card">Error: ${escapeHtml(err.message)}</div>`;
@@ -422,9 +428,9 @@ function renderAdminHomeTab(main) {
     { tab: 'aulas', title: '5. Aulas', desc: 'Gestión de divisiones y especialidades' },
     { tab: 'materias', title: '6. Materias', desc: 'Asignaturas, régimen, promoción, coordinador y docentes por aula' },
     { tab: 'reportes', title: '7. Reportes', desc: 'Promocionales, aplazados, mérito, dragoneantes, faltantes y bajas' },
-    { tab: 'config', title: '8. Configuración', desc: 'Escudo, horarios, recuperación, exportar año y blanqueo' },
+    { tab: 'config', title: '8. Configuración', desc: 'Escudo, horarios, recuperación, exportar actas por aula y blanqueo' },
     { tab: 'chapero', title: '9. Chapero', desc: 'Horarios semanales por aula y exportación PDF' },
-    { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Cargar notas, nota FINAL por admin y exportar planillas' },
+    { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Seleccionar aula y materia, cargar notas, FINAL y exportar planillas' },
     { tab: 'presentismo', title: '11. Presentismo', desc: 'Ausencias por aula, bedel/sub-bedel e informe por fecha' },
     { tab: 'coordinadores', title: '12. Coordinadores', desc: 'Asignar coordinadores por materia y ver designaciones en aulas' }
   ];
@@ -2841,7 +2847,7 @@ function exportChaperoPdf(aula, hours, currentGrid, matMap, profBySubject, cfg) 
 }
 
 /* =========================================================================
- * 10. CARGA DE CALIFICACIONES (CON COLUMNA FINAL PARA TODOS / EDITA ADMIN)
+ * 10. CARGA DE CALIFICACIONES (BOTONES POR AULA PARA ADMIN + COLUMNA FINAL)
  * ========================================================================= */
 
 function round3Client(num) {
@@ -2937,7 +2943,7 @@ function collectCurrentGradesTableData(container, fallbackRows, subjectObj, cfg)
   container.querySelectorAll('tbody tr').forEach((tr, idx) => {
     const baseRow = fallbackRows[idx] || {};
     const raw = {};
-    tr.querySelectorAll('input.grade-input').forEach(inp => {
+    tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
       raw[inp.dataset.f] = inp.value.trim();
     });
     const finInp = tr.querySelector('input.final-grade-input');
@@ -2970,6 +2976,10 @@ async function renderGradesTab(main) {
   const isLocked = String(state.cache.config.Plataforma_Cerrada || 'NO').toUpperCase() === 'SI' && !isAdmin;
 
   let optionsHtml = '';
+  let sectionTitle = '10. Carga de Calificaciones';
+  let headerOpts = {};
+  let selectLabel = 'Aula + Materia';
+
   if (isAdmin) {
     const [classrooms, subjects] = await Promise.all([
       apiPost('listClassrooms', {}, { block: false }),
@@ -2978,21 +2988,59 @@ async function renderGradesTab(main) {
     state.cache.classrooms = classrooms;
     state.cache.subjects = subjects;
 
-    const pairs = [];
-    classrooms.forEach(c => {
-      if (String(c.Activa || 'SI').toUpperCase() !== 'SI') return;
-      subjects.forEach(m => {
-        if (String(m.Activa || 'SI').toUpperCase() !== 'SI') return;
-        pairs.push({
-          idAula: c.ID_Aula,
-          idMateria: m.ID_Materia,
-          label: `Aula ${c.Nombre_Aula} (${c.Especialidad}) — ${m.Nombre_Materia}`
+    const activeClassrooms = classrooms.filter(c => String(c.Activa || 'SI').toUpperCase() === 'SI');
+
+    if (!state.selectedGradesAulaId) {
+      main.innerHTML = `
+        <div class="stack-md">
+          ${renderSectionHeader('10. Carga de Calificaciones · Selección de Aula')}
+          <div class="card">
+            <div class="item-meta">Seleccioná un aula para elegir la materia y cargar calificaciones.</div>
+          </div>
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;">
+            ${activeClassrooms.map(c => `
+              <button type="button" class="card stack-sm home-card-btn" data-grades-aula="${escapeAttr(c.ID_Aula)}">
+                <div class="item-title">Aula ${escapeHtml(c.Nombre_Aula)}</div>
+                <div class="item-meta">${escapeHtml(c.Especialidad)}</div>
+              </button>
+            `).join('') || '<div class="card">No hay aulas activas cargadas.</div>'}
+          </div>
+        </div>
+      `;
+
+      bindBackToHomeButtons(main);
+      main.querySelectorAll('[data-grades-aula]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedGradesAulaId = btn.dataset.gradesAula;
+          renderCurrentTab();
         });
       });
-    });
+      return;
+    }
 
-    optionsHtml = pairs.map(p => `
-      <option value="${escapeAttr(p.idAula)}::${escapeAttr(p.idMateria)}">${escapeHtml(p.label)}</option>
+    const aula = classrooms.find(c => c.ID_Aula === state.selectedGradesAulaId);
+    if (!aula) {
+      state.selectedGradesAulaId = '';
+      return renderGradesTab(main);
+    }
+
+    sectionTitle = `10. Carga de Calificaciones · Aula ${aula.Nombre_Aula} (${aula.Especialidad})`;
+    headerOpts = {
+      backAction: true,
+      backId: 'btn-back-grades-aulas',
+      backLabel: 'Volver a Aulas'
+    };
+    selectLabel = `Materia · Aula ${aula.Nombre_Aula}`;
+
+    const esp = aula.Especialidad;
+    const eligibleSubjects = subjects
+      .filter(m => String(m.Activa || 'SI').toUpperCase() === 'SI' && (!esp || String(m[esp] || 'SI').toUpperCase() === 'SI'))
+      .sort((a, b) => String(a.Nombre_Materia || '').localeCompare(String(b.Nombre_Materia || ''), 'es'));
+
+    optionsHtml = eligibleSubjects.map(m => `
+      <option value="${escapeAttr(aula.ID_Aula)}::${escapeAttr(m.ID_Materia)}">
+        ${escapeHtml(m.Nombre_Materia)} (${escapeHtml(m.Regimen || 'Anual')})
+      </option>
     `).join('');
   } else {
     const assignments = state.cache.assignments || [];
@@ -3012,11 +3060,11 @@ async function renderGradesTab(main) {
 
   main.innerHTML = `
     <div class="stack-md">
-      ${renderSectionHeader('10. Carga de Calificaciones')}
+      ${renderSectionHeader(sectionTitle, headerOpts)}
       <div class="card stack-md">
-        <div class="card-title">${isAdmin ? 'Seleccionar Aula y Materia (Acceso Admin)' : 'Seleccionar Curso Asignado'}</div>
+        <div class="card-title">${isAdmin ? 'Seleccionar Materia del Aula' : 'Seleccionar Curso Asignado'}</div>
         <div class="field">
-          <label>Aula + Materia</label>
+          <label>${escapeHtml(selectLabel)}</label>
           <select id="prof-assignment-select">
             <option value="">Elegir...</option>
             ${optionsHtml}
@@ -3028,6 +3076,14 @@ async function renderGradesTab(main) {
   `;
 
   bindBackToHomeButtons(main);
+
+  const backGradesAulasBtn = document.getElementById('btn-back-grades-aulas');
+  if (backGradesAulasBtn) {
+    backGradesAulasBtn.addEventListener('click', () => {
+      state.selectedGradesAulaId = '';
+      renderCurrentTab();
+    });
+  }
 
   const sel = document.getElementById('prof-assignment-select');
   sel.addEventListener('change', async () => {
@@ -3359,7 +3415,7 @@ function getFailedPeriodsForReportRow(row) {
 
 function buildAplazadosList(data) {
   if (Array.isArray(data.aplazados)) {
-    return data.aplazados;
+    return data.aplazados.slice().sort(sortByApellidoNombre);
   }
   const sourceRows = Array.isArray(data.promocionalesAFinal) ? data.promocionalesAFinal : [];
   const grouped = new Map();
@@ -3439,14 +3495,14 @@ async function renderReportsTab(main) {
     } else if (state.activeReportSubtab === 'aplazados') {
       const list = buildAplazadosList(data);
       reportTitle = 'Aplazados';
-      headers = ['#', 'LP', 'Nombre', 'Apellido', 'Aula', 'Materia', 'Profesor', 'Nota Aplazada'];
+      headers = ['#', 'LP', 'Apellido, Nombre', 'Aula', 'Materia', 'Profesor', 'Nota Aplazada'];
       rows = list.map((r, i) => {
         const items = r.items || [];
+        const apellidoNombre = `${r.Apellido || ''}${r.Apellido && r.Nombre ? ', ' : ''}${r.Nombre || ''}`.trim();
         return [
           i + 1,
           r.LP,
-          r.Nombre,
-          r.Apellido,
+          apellidoNombre,
           items.map(it => it.Nombre_Aula || '-').join('\n'),
           items.map(it => it.Nombre_Materia || '-').join('\n'),
           items.map(it => it.Profesor || 'Sin asignar').join('\n'),
@@ -3846,21 +3902,10 @@ async function renderConfigTab(main) {
       </form>
 
       <div class="card stack-md" style="border-color: var(--primary-hover)">
-        <div class="card-title">Exportar Año (Acta Completa en PDF)</div>
-        <p class="item-meta">Genera un PDF con una hoja por cada <strong>Aula + Materia</strong>, excluyendo aspirantes en estado <strong>Baja</strong>.</p>
-        <div class="field">
-          <label>Escribí <strong>EXPORTAR</strong> para confirmar</label>
-          <input id="export-year-confirm" type="text" placeholder="EXPORTAR" />
-        </div>
-        <button type="button" class="btn btn-primary" id="btn-export-year">Exportar Año a PDF</button>
-        <div id="export-year-progress" class="stack-sm hidden" style="margin-top:6px;">
-          <div style="display:flex; justify-content:space-between; font-size:13px;">
-            <span id="export-year-status">Preparando exportación...</span>
-            <strong id="export-year-pct">0%</strong>
-          </div>
-          <div style="width:100%; height:10px; background:rgba(148,163,184,0.25); border-radius:999px; overflow:hidden;">
-            <div id="export-year-bar" style="width:0%; height:100%; background:var(--primary); transition:width 0.25s ease;"></div>
-          </div>
+        <div class="card-title">Exportar Datos por Aula (Actas en PDF)</div>
+        <p class="item-meta">Ingresá para elegir un aula y exportar en un único PDF las actas de todas sus materias (excluyendo aspirantes en estado <strong>Baja</strong>).</p>
+        <div>
+          <button type="button" class="btn btn-primary" id="btn-go-export-aulas">Exportar Datos</button>
         </div>
       </div>
 
@@ -3877,6 +3922,10 @@ async function renderConfigTab(main) {
   `;
 
   bindBackToHomeButtons(main);
+
+  document.getElementById('btn-go-export-aulas').addEventListener('click', () => {
+    switchTab('exportar-aulas');
+  });
 
   const horasDiaInput = document.getElementById('cfg-horas-dia');
   const horariosListWrap = document.getElementById('cfg-horarios-list');
@@ -3943,53 +3992,6 @@ async function renderConfigTab(main) {
     }
   });
 
-  document.getElementById('btn-export-year').addEventListener('click', async () => {
-    const confirmText = document.getElementById('export-year-confirm').value.trim();
-    const btn = document.getElementById('btn-export-year');
-    const progWrap = document.getElementById('export-year-progress');
-    const progBar = document.getElementById('export-year-bar');
-    const progPct = document.getElementById('export-year-pct');
-    const progStatus = document.getElementById('export-year-status');
-
-    const setProgress = (pct, msg) => {
-      const safePct = Math.max(0, Math.min(100, Math.round(pct)));
-      progBar.style.width = safePct + '%';
-      progPct.textContent = safePct + '%';
-      if (msg) progStatus.textContent = msg;
-    };
-
-    btn.disabled = true;
-    progWrap.classList.remove('hidden');
-    setProgress(10, 'Validando confirmación y conectando...');
-
-    const startTime = Date.now();
-    let currentPct = 10;
-    const ticker = setInterval(() => {
-      if (currentPct < 45) {
-        currentPct += 3;
-        const elapsedSec = Math.floor((Date.now() - startTime) / 1000);
-        setProgress(currentPct, `Consultando planilla en servidor... (${elapsedSec}s)`);
-      }
-    }, 500);
-
-    try {
-      const yearData = await apiPost('getYearExportData', { confirmText }, { blockerText: 'Exportando año...' });
-      clearInterval(ticker);
-      setProgress(55, 'Datos recibidos. Generando actas por aula y materia...');
-      await openYearExportPdf(yearData, (p, m) => setProgress(p, m));
-      const totalSec = ((Date.now() - startTime) / 1000).toFixed(1);
-      setProgress(100, `Listo en ${totalSec}s. Se abrió la vista de impresión/PDF.`);
-      document.getElementById('export-year-confirm').value = '';
-      showToast(`Exportación anual lista (${totalSec}s).`, 'success');
-    } catch (err) {
-      clearInterval(ticker);
-      setProgress(0, 'Error en la exportación.');
-      showToast(err.message, 'error');
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
   document.getElementById('btn-blanqueo').addEventListener('click', async () => {
     const blqBtn = document.getElementById('btn-blanqueo');
     blqBtn.disabled = true;
@@ -4006,29 +4008,170 @@ async function renderConfigTab(main) {
   });
 }
 
-async function openYearExportPdf(yearData, onProgress = null) {
-  const actas = yearData.actas || [];
-  if (actas.length === 0) {
-    throw new Error('No hay actas de aulas y materias para exportar.');
+async function renderExportClassroomsTab(main) {
+  const [classrooms, subjects] = await Promise.all([
+    apiPost('listClassrooms', {}, { block: false }),
+    apiPost('listSubjects', {}, { block: false })
+  ]);
+  state.cache.classrooms = classrooms;
+  state.cache.subjects = subjects;
+
+  const activeClassrooms = classrooms.filter(c => String(c.Activa || 'SI').toUpperCase() === 'SI');
+
+  main.innerHTML = `
+    <div class="stack-md">
+      ${renderSectionHeader('8. Exportar Datos · Selección de Aula', {
+        backAction: true,
+        backId: 'btn-back-to-config',
+        backLabel: 'Volver a Configuración'
+      })}
+
+      <div class="card">
+        <div class="item-meta">Tocá un aula para generar y exportar en PDF las actas de todas sus materias activas (una página por materia, sin aspirantes de Baja).</div>
+      </div>
+
+      <div id="export-aula-progress" class="card stack-sm hidden">
+        <div style="display:flex; justify-content:space-between; font-size:13px;">
+          <span id="export-aula-status">Preparando exportación...</span>
+          <strong id="export-aula-pct">0%</strong>
+        </div>
+        <div style="width:100%; height:10px; background:rgba(148,163,184,0.25); border-radius:999px; overflow:hidden;">
+          <div id="export-aula-bar" style="width:0%; height:100%; background:var(--primary); transition:width 0.25s ease;"></div>
+        </div>
+      </div>
+
+      <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px;">
+        ${activeClassrooms.map(c => `
+          <button type="button" class="card stack-sm home-card-btn" data-export-aula-id="${escapeAttr(c.ID_Aula)}">
+            <div class="item-title">Aula ${escapeHtml(c.Nombre_Aula)}</div>
+            <div class="item-meta">${escapeHtml(c.Especialidad)}</div>
+          </button>
+        `).join('') || '<div class="card">No hay aulas activas cargadas.</div>'}
+      </div>
+    </div>
+  `;
+
+  document.getElementById('btn-back-to-config').addEventListener('click', () => {
+    switchTab('config');
+  });
+
+  const allAulaBtns = main.querySelectorAll('[data-export-aula-id]');
+  allAulaBtns.forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const idAula = btn.dataset.exportAulaId;
+      const aula = activeClassrooms.find(c => c.ID_Aula === idAula);
+      if (!aula) return;
+
+      const progWrap = document.getElementById('export-aula-progress');
+      const progBar = document.getElementById('export-aula-bar');
+      const progPct = document.getElementById('export-aula-pct');
+      const progStatus = document.getElementById('export-aula-status');
+
+      const setProgress = (pct, msg) => {
+        const safePct = Math.max(0, Math.min(100, Math.round(pct)));
+        progBar.style.width = safePct + '%';
+        progPct.textContent = safePct + '%';
+        if (msg) progStatus.textContent = msg;
+      };
+
+      allAulaBtns.forEach(b => { b.disabled = true; });
+      progWrap.classList.remove('hidden');
+      setProgress(5, `Preparando materias del Aula ${aula.Nombre_Aula}...`);
+
+      try {
+        await exportSingleAulaAllSubjectsPdf(aula, subjects, state.cache.config || {}, setProgress);
+        setProgress(100, `Actas del Aula ${aula.Nombre_Aula} listas.`);
+        showToast(`Actas del Aula ${aula.Nombre_Aula} generadas.`, 'success');
+      } catch (err) {
+        setProgress(0, 'Error al exportar el aula.');
+        showToast(err.message, 'error');
+      } finally {
+        allAulaBtns.forEach(b => { b.disabled = false; });
+      }
+    });
+  });
+}
+
+async function exportSingleAulaAllSubjectsPdf(aula, allSubjects, cfg, onProgress = null) {
+  const esp = aula.Especialidad;
+  const eligibleSubjects = (allSubjects || [])
+    .filter(m => String(m.Activa || 'SI').toUpperCase() === 'SI' && (!esp || String(m[esp] || 'SI').toUpperCase() === 'SI'))
+    .sort((a, b) => String(a.Nombre_Materia || '').localeCompare(String(b.Nombre_Materia || ''), 'es'));
+
+  if (eligibleSubjects.length === 0) {
+    throw new Error(`No hay materias activas configuradas para la especialidad ${esp || 'del aula'}.`);
   }
+
+  const inst = getInstitutionName(cfg);
+  const ciclo = cfg.Ciclo_Lectivo || '';
+  const escudo = String(cfg.Escudo || '').trim();
+  const actas = [];
+
+  for (let i = 0; i < eligibleSubjects.length; i++) {
+    const mat = eligibleSubjects[i];
+    if (onProgress) {
+      const pct = 10 + Math.round((i / eligibleSubjects.length) * 75);
+      onProgress(pct, `Consultando ${mat.Nombre_Materia} (${i + 1}/${eligibleSubjects.length})...`);
+    }
+
+    const resp = await apiPost(
+      'getGradesForAssignment',
+      { ID_Aula: aula.ID_Aula, ID_Materia: mat.ID_Materia },
+      { block: false }
+    );
+    const meta = resp.meta || {};
+    const rows = (resp.rows || [])
+      .filter(r => String(r.Estado || 'Alta').toLowerCase() !== 'baja')
+      .sort((a, b) => sortByApellidoNombre({ Apellido: a.Apellido, Nombre: a.Nombre }, { Apellido: b.Apellido, Nombre: b.Nombre }));
+
+    actas.push({
+      instituto: meta.instituto || inst,
+      cicloLectivo: meta.cicloLectivo || ciclo,
+      Nombre_Aula: meta.Nombre_Aula || aula.Nombre_Aula,
+      Especialidad: meta.Especialidad || aula.Especialidad || '',
+      Nombre_Materia: meta.Nombre_Materia || mat.Nombre_Materia,
+      Profesor: meta.Profesor || 'Sin asignar',
+      alumnos: rows.map(r => ({
+        LP: r.LP_Alumno,
+        Apellido_Nombre: `${r.Apellido || ''}, ${r.Nombre || ''}`,
+        P1_N1: r.P1_N1,
+        P1_N2: r.P1_N2,
+        P1_Rec: r.P1_Rec,
+        Prom_P1: r.Prom_P1,
+        P2_N1: r.P2_N1,
+        P2_N2: r.P2_N2,
+        P2_Rec: r.P2_Rec,
+        Prom_P2: r.Prom_P2,
+        Prom_Final: r.Prom_Final,
+        Condicion: r.Condicion,
+        FINAL: r.FINAL,
+        Estado: r.Estado
+      }))
+    });
+  }
+
+  if (onProgress) onProgress(90, 'Armando documento PDF...');
 
   const win = window.open('', '_blank');
   if (!win) {
-    throw new Error('Permití las ventanas emergentes para exportar el PDF anual.');
+    throw new Error('Permití las ventanas emergentes para exportar el PDF del aula.');
   }
 
   const fmtCell = val => (val === '' || val === null || val === undefined ? '-' : val);
   const issuedAt = formatNowDateTime();
-  const pages = [];
 
-  for (let idx = 0; idx < actas.length; idx++) {
-    const acta = actas[idx];
-    const alumnosActivos = (acta.alumnos || []).filter(al => String(al.Estado || 'Alta').toLowerCase() !== 'baja');
+  const pagesHtml = actas.map((acta, idx) => {
     const pageBreakStyle = idx < actas.length - 1 ? 'page-break-after: always;' : '';
-    pages.push(`
+    return `
       <div class="acta-page" style="${pageBreakStyle}">
         <div class="acta-header">
-          <div class="instituto">${escapeHtml(acta.instituto)} · Ciclo Lectivo ${escapeHtml(acta.cicloLectivo)} · Emitido: ${escapeHtml(issuedAt)}</div>
+          <div class="brand-row">
+            ${escudo ? `<img class="doc-escudo" src="${escudo}" alt="Escudo" />` : ''}
+            <div>
+              <div class="instituto">${escapeHtml(acta.instituto)}${acta.cicloLectivo ? ` · Ciclo Lectivo ${escapeHtml(acta.cicloLectivo)}` : ''}</div>
+              <div class="emitido">Emitido: ${escapeHtml(issuedAt)} · Hoja ${idx + 1} de ${actas.length}</div>
+            </div>
+          </div>
           <div class="meta-grid">
             <div><strong>Aula:</strong> ${escapeHtml(acta.Nombre_Aula)} (${escapeHtml(acta.Especialidad)})</div>
             <div><strong>Materia:</strong> ${escapeHtml(acta.Nombre_Materia)}</div>
@@ -4038,70 +4181,70 @@ async function openYearExportPdf(yearData, onProgress = null) {
         <table>
           <thead>
             <tr>
+              <th>#</th>
               <th>LP</th>
               <th>Apellido y Nombre</th>
-              <th>P1 N1</th>
-              <th>P1 N2</th>
-              <th>P1 Rec</th>
-              <th>Prom P1</th>
-              <th>P2 N1</th>
-              <th>P2 N2</th>
-              <th>P2 Rec</th>
-              <th>Prom P2</th>
-              <th>Prom Gral</th>
+              <th class="num">P1 N1</th>
+              <th class="num">P1 N2</th>
+              <th class="num">P1 Rec</th>
+              <th class="num">Prom P1</th>
+              <th class="num">P2 N1</th>
+              <th class="num">P2 N2</th>
+              <th class="num">P2 Rec</th>
+              <th class="num">Prom P2</th>
+              <th class="num">Prom Gral</th>
               <th>Condición</th>
+              <th class="num">FINAL</th>
             </tr>
           </thead>
           <tbody>
-            ${alumnosActivos.map(al => `
+            ${acta.alumnos.map((al, aIdx) => `
               <tr>
+                <td>${aIdx + 1}</td>
                 <td>${escapeHtml(al.LP)}</td>
                 <td>${escapeHtml(al.Apellido_Nombre)}</td>
-                <td>${escapeHtml(fmtCell(al.P1_N1))}</td>
-                <td>${escapeHtml(fmtCell(al.P1_N2))}</td>
-                <td>${escapeHtml(al.P1_Rec ? fmtCell(al.P1_Rec) : '-')}</td>
-                <td><strong>${escapeHtml(fmtCell(al.Prom_P1))}</strong></td>
-                <td>${escapeHtml(fmtCell(al.P2_N1))}</td>
-                <td>${escapeHtml(fmtCell(al.P2_N2))}</td>
-                <td>${escapeHtml(al.P2_Rec ? fmtCell(al.P2_Rec) : '-')}</td>
-                <td><strong>${escapeHtml(fmtCell(al.Prom_P2))}</strong></td>
-                <td><strong>${escapeHtml(fmtCell(al.Prom_Final))}</strong></td>
+                <td class="num">${escapeHtml(fmtCell(al.P1_N1))}</td>
+                <td class="num">${escapeHtml(fmtCell(al.P1_N2))}</td>
+                <td class="num">${escapeHtml(al.P1_Rec ? fmtCell(al.P1_Rec) : '-')}</td>
+                <td class="num"><strong>${escapeHtml(fmtCell(al.Prom_P1))}</strong></td>
+                <td class="num">${escapeHtml(fmtCell(al.P2_N1))}</td>
+                <td class="num">${escapeHtml(fmtCell(al.P2_N2))}</td>
+                <td class="num">${escapeHtml(al.P2_Rec ? fmtCell(al.P2_Rec) : '-')}</td>
+                <td class="num"><strong>${escapeHtml(fmtCell(al.Prom_P2))}</strong></td>
+                <td class="num"><strong>${escapeHtml(fmtCell(al.Prom_Final))}</strong></td>
                 <td>${escapeHtml(fmtCell(al.Condicion))}</td>
+                <td class="num"><strong>${escapeHtml(al.FINAL ? fmtCell(al.FINAL) : '-')}</strong></td>
               </tr>
-            `).join('') || '<tr><td colspan="12">Sin alumnos activos en esta aula.</td></tr>'}
+            `).join('') || '<tr><td colspan="14">Sin alumnos activos en esta aula.</td></tr>'}
           </tbody>
         </table>
       </div>
-    `);
-
-    if (onProgress && (idx % 3 === 0 || idx === actas.length - 1)) {
-      const pct = 55 + Math.round(((idx + 1) / actas.length) * 35);
-      onProgress(pct, `Armando acta ${idx + 1} de ${actas.length}...`);
-      await new Promise(r => setTimeout(r, 0));
-    }
-  }
-
-  if (onProgress) onProgress(95, 'Abriendo ventana de impresión/PDF...');
+    `;
+  }).join('');
 
   win.document.write(`
     <!DOCTYPE html>
     <html lang="es">
     <head>
       <meta charset="UTF-8" />
-      <title>Acta Anual · ${escapeHtml(yearData.instituto)}</title>
+      <title>Actas Aula ${escapeHtml(aula.Nombre_Aula)} · ${escapeHtml(inst)}</title>
       <style>
-        body { font-family: Arial, sans-serif; margin: 0; padding: 14px; color: #0f172a; }
-        .acta-header { border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
-        .instituto { font-size: 13px; font-weight: bold; margin-bottom: 6px; }
-        .meta-grid { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12px; }
-        table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        th, td { border: 1px solid #94a3b8; padding: 4px 6px; text-align: left; }
+        @page { size: A4 landscape; margin: 10mm; }
+        body { font-family: Arial, sans-serif; margin: 0; color: #0f172a; }
+        .acta-header { border-bottom: 2px solid #0f172a; padding-bottom: 6px; margin-bottom: 8px; }
+        .brand-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+        .doc-escudo { width: 38px; height: 38px; object-fit: contain; }
+        .instituto { font-size: 14px; font-weight: bold; }
+        .emitido { font-size: 10px; color: #475569; }
+        .meta-grid { display: flex; flex-wrap: wrap; gap: 18px; font-size: 11px; background: #f1f5f9; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; }
+        table { width: 100%; border-collapse: collapse; font-size: 10px; }
+        th, td { border: 1px solid #94a3b8; padding: 3px 5px; text-align: left; }
         th { background: #e2e8f0; }
-        @media print { body { padding: 0; } }
+        .num { text-align: center; }
       </style>
     </head>
     <body>
-      ${pages.join('')}
+      ${pagesHtml}
       <script>window.onload = function() { window.print(); };<\/script>
     </body>
     </html>
