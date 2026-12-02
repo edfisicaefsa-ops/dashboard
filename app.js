@@ -3405,18 +3405,15 @@ function getFailedPeriodsForReportRow(row) {
 
   const failed = [];
   if (p1Num !== null && p1Num < minAplazo) {
-    failed.push(`Prom. 1° Período (${p1Num})`);
+    failed.push(`Prom. Período 1: ${p1Num}`);
   }
   if (p2Num !== null && p2Num < minAplazo) {
-    failed.push(`Prom. 2° Período (${p2Num})`);
+    failed.push(`Prom. Período 2: ${p2Num}`);
   }
   return failed;
 }
 
 function buildAplazadosList(data) {
-  if (Array.isArray(data.aplazados)) {
-    return data.aplazados.slice().sort(sortByApellidoNombre);
-  }
   const sourceRows = Array.isArray(data.promocionalesAFinal) ? data.promocionalesAFinal : [];
   const grouped = new Map();
 
@@ -3437,7 +3434,7 @@ function buildAplazadosList(data) {
       Nombre_Aula: r.Nombre_Aula || '-',
       Nombre_Materia: r.Nombre_Materia || '-',
       Profesor: r.Profesor || 'Sin asignar',
-      Nota_Aplazada: failed.join(' · ')
+      Nota_Aplazada: failed.join(' - ')
     });
   });
 
