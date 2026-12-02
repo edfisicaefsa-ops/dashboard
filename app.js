@@ -25,6 +25,7 @@ const state = {
     subjects: [],
     students: [],
     assignments: [],
+    coordinators: [],
     config: {},
     reports: null,
     attendanceOverview: null
@@ -391,6 +392,7 @@ async function renderCurrentTab() {
       case 'profesores': return await renderProfessorsAdminTab(main);
       case 'alumnos': return await renderStudentsTab(main);
       case 'asignaciones': return await renderAssignmentsTab(main);
+      case 'coordinadores': return await renderCoordinatorsTab(main);
       case 'aulas': return await renderClassroomsTab(main);
       case 'materias': return await renderSubjectsTab(main);
       case 'presentismo': return await renderPresentismoAdminTab(main);
@@ -414,15 +416,16 @@ function renderAdminHomeTab(main) {
 
   const sections = [
     { tab: 'usuarios', title: '1. Usuarios', desc: 'Altas, bajas, correos, teléfonos y credenciales (admin, profesor, bedel)' },
-    { tab: 'profesores', title: '2. Profesores', desc: 'Buscar por apellido, ver y exportar designaciones' },
+    { tab: 'profesores', title: '2. Profesores', desc: 'Buscar por apellido, ver designaciones y horarios en el Chapero' },
     { tab: 'alumnos', title: '3. Alumnos', desc: 'Altas/bajas, filtros, carga masiva y detalle con profesor' },
     { tab: 'asignaciones', title: '4. Asignaciones', desc: 'Vincular profesor, aula y materia' },
+    { tab: 'coordinadores', title: 'Coordinadores', desc: 'Asignar coordinadores por materia y ver designaciones en aulas' },
     { tab: 'aulas', title: '5. Aulas', desc: 'Gestión de divisiones y especialidades' },
-    { tab: 'materias', title: '6. Materias', desc: 'Asignaturas, régimen, promoción y especialidades' },
-    { tab: 'reportes', title: '7. Reportes', desc: 'Promocionales, mérito, dragoneantes, faltantes y bajas' },
+    { tab: 'materias', title: '6. Materias', desc: 'Asignaturas, régimen, promoción, coordinador y docentes por aula' },
+    { tab: 'reportes', title: '7. Reportes', desc: 'Promocionales, aplazados, mérito, dragoneantes, faltantes y bajas' },
     { tab: 'config', title: '8. Configuración', desc: 'Escudo, horarios, recuperación, exportar año y blanqueo' },
     { tab: 'chapero', title: '9. Chapero', desc: 'Horarios semanales por aula y exportación PDF' },
-    { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Cargar notas por aula y materia y exportar planillas' },
+    { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Cargar notas, nota FINAL por admin y exportar planillas' },
     { tab: 'presentismo', title: '11. Presentismo', desc: 'Ausencias por aula, bedel/sub-bedel e informe por fecha' }
   ];
 
@@ -550,6 +553,16 @@ function bindPaginationControls(container, currentPage, totalPages, onPageChange
   container.querySelectorAll('[data-pg-num]').forEach(btn => {
     btn.addEventListener('click', () => onPageChange(Number(btn.dataset.pgNum)));
   });
+}
+
+function formatMultilineCellHtml(val) {
+  const str = String(val === undefined || val === null ? '' : val);
+  return escapeHtml(str).replace(/\n/g, '<br/>');
+}
+
+function formatMultilineCellExcel(val) {
+  const str = String(val === undefined || val === null ? '' : val);
+  return escapeHtml(str).replace(/\n/g, '<br style="mso-data-placement:same-cell;" />');
 }
 
 /* =========================================================================
@@ -691,7 +704,7 @@ function openUserForm(user) {
 }
 
 /* =========================================================================
- * 2. PROFESORES (BUSCADOR POR APELLIDO + TELÉFONO + DETALLE + EXPORTAR)
+ * 2. PROFESORES (BUSCADOR POR APELLIDO + TELÉFONO + CHAPERO + EXPORTAR)
  * ========================================================================= */
 
 async function renderProfessorsAdminTab(main) {
@@ -724,7 +737,8 @@ async function renderProfessorsAdminTab(main) {
           Especialidad: c ? c.Especialidad : '',
           ID_Materia: a.ID_Materia,
           Nombre_Materia: m ? m.Nombre_Materia : a.ID_Materia,
-          Regimen: m ? m.Regimen : ''
+          Regimen: m ? m.Regimen : '',
+          Horarios_Chapero: a.Horarios_Chapero || '-'
         };
       });
   };
@@ -774,13 +788,14 @@ async function renderProfessorsAdminTab(main) {
 }
 
 function openProfessorDesignationsModal(prof, desigs) {
-  const headers = ['ID Asignación', 'Aula', 'Especialidad', 'Materia', 'Régimen'];
+  const headers = ['ID Asignación', 'Aula', 'Especialidad', 'Materia', 'Régimen', 'Horarios Chapero'];
   const rows = desigs.map(d => [
     d.ID_Asignacion,
     d.Nombre_Aula,
     d.Especialidad || '-',
     d.Nombre_Materia,
-    d.Regimen || '-'
+    d.Regimen || '-',
+    d.Horarios_Chapero || '-'
   ]);
   const title = `Designaciones · ${prof.Apellido}, ${prof.Nombre} (LP ${prof.LP})`;
   const safeBase = `Designaciones_${prof.Apellido}_${prof.LP}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
@@ -1054,7 +1069,7 @@ async function openStudentDetail(lp) {
 
     const fmt = v => (v === '' || v === null || v === undefined ? '-' : v);
 
-    const headers = ['Materia', 'Profesor', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'Estado'];
+    const headers = ['Materia', 'Profesor', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'FINAL', 'Estado'];
     const exportRows = (info.subjects || []).map(sub => [
       sub.Nombre_Materia,
       sub.Profesor || 'Sin asignar',
@@ -1067,6 +1082,7 @@ async function openStudentDetail(lp) {
       fmt(sub.P2_Rec),
       fmt(sub.Prom_P2),
       fmt(sub.Prom_Final),
+      fmt(sub.FINAL),
       sub.estado
     ]);
 
@@ -1106,6 +1122,7 @@ async function openStudentDetail(lp) {
                 <th>P2 Rec</th>
                 <th>Prom P2</th>
                 <th>Prom Gral</th>
+                <th>FINAL</th>
                 <th>Estado</th>
               </tr>
             </thead>
@@ -1123,6 +1140,7 @@ async function openStudentDetail(lp) {
                   <td>${fmt(sub.P2_Rec)}</td>
                   <td><strong>${fmt(sub.Prom_P2)}</strong></td>
                   <td><strong>${fmt(sub.Prom_Final)}</strong></td>
+                  <td><strong>${fmt(sub.FINAL)}</strong></td>
                   <td><span class="badge ${sub.requiereFinal ? 'badge-warn' : 'badge-ok'}">${escapeHtml(sub.estado)}</span></td>
                 </tr>
               `).join('')}
@@ -1299,6 +1317,177 @@ async function renderAssignmentsTab(main) {
         btn.disabled = false;
       }
     });
+  });
+}
+
+/* =========================================================================
+ * COORDINADORES (SECCIÓN ADMIN)
+ * ========================================================================= */
+
+async function renderCoordinatorsTab(main) {
+  const [coordinators, users, subjects] = await Promise.all([
+    apiPost('listCoordinators', {}, { block: false }),
+    apiPost('listUsers', {}, { block: false }),
+    apiPost('listSubjects', {}, { block: false })
+  ]);
+
+  state.cache.coordinators = coordinators;
+  state.cache.users = users;
+  state.cache.subjects = subjects;
+
+  const profs = users
+    .filter(u => String(u.Rol || '').toLowerCase() === 'profesor')
+    .sort(sortByApellidoNombre);
+
+  const sortedSubjects = subjects
+    .slice()
+    .sort((a, b) => String(a.Nombre_Materia || '').localeCompare(String(b.Nombre_Materia || ''), 'es'));
+
+  main.innerHTML = `
+    <div class="stack-md">
+      ${renderSectionHeader('Coordinadores por Materia')}
+
+      <form id="coordinator-form" class="card stack-md">
+        <div class="card-title" style="margin:0;">Asignar Coordinador</div>
+        <div class="row-gap" style="align-items:flex-end;">
+          <div class="field" style="flex:1; min-width:220px;">
+            <label for="coord-prof-select">Profesor</label>
+            <select id="coord-prof-select" name="LP_Coordinador" required>
+              <option value="">Seleccionar profesor...</option>
+              ${profs.map(p => `
+                <option value="${escapeAttr(p.LP)}">${escapeHtml(p.Apellido)}, ${escapeHtml(p.Nombre)} (LP ${escapeHtml(p.LP)})</option>
+              `).join('')}
+            </select>
+          </div>
+          <div class="field" style="flex:1; min-width:220px;">
+            <label for="coord-mat-select">Materia</label>
+            <select id="coord-mat-select" name="ID_Materia" required>
+              <option value="">Seleccionar materia...</option>
+              ${sortedSubjects.map(m => `
+                <option value="${escapeAttr(m.ID_Materia)}">${escapeHtml(m.Nombre_Materia)}</option>
+              `).join('')}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary" id="btn-save-coord">Guardar</button>
+        </div>
+      </form>
+
+      <div id="coordinators-list" class="stack-sm">
+        ${coordinators.map(c => `
+          <div class="list-item clickable" data-open-coord="${escapeAttr(c.ID_Materia)}">
+            <div class="item-main">
+              <div class="item-title">${escapeHtml(c.Nombre_Coordinador)} · <span class="item-meta">Materia:</span> <strong>${escapeHtml(c.Nombre_Materia)}</strong></div>
+              <div class="item-meta">LP ${escapeHtml(c.LP_Coordinador)} · Teléfono: <strong>${escapeHtml(c.Telefono || '-')}</strong> · Docentes en aulas: <strong>${(c.designaciones || []).length}</strong></div>
+            </div>
+            <div class="row-gap">
+              <button type="button" class="btn btn-danger-outline btn-sm" data-del-coord="${escapeAttr(c.ID_Materia)}" data-del-coord-lp="${escapeAttr(c.LP_Coordinador)}">Quitar</button>
+            </div>
+          </div>
+        `).join('') || '<div class="card">No hay coordinadores asignados.</div>'}
+      </div>
+    </div>
+  `;
+
+  bindBackToHomeButtons(main);
+
+  document.getElementById('coordinator-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const saveBtn = document.getElementById('btn-save-coord');
+    saveBtn.disabled = true;
+    const lpCoord = document.getElementById('coord-prof-select').value;
+    const idMat = document.getElementById('coord-mat-select').value;
+    try {
+      await apiPost('saveCoordinator', {
+        coordinator: { LP_Coordinador: lpCoord, ID_Materia: idMat }
+      }, { blockerText: 'Guardando coordinador...' });
+      showToast('Coordinador guardado.', 'success');
+      renderCurrentTab();
+    } catch (err) {
+      showToast(err.message, 'error');
+      saveBtn.disabled = false;
+    }
+  });
+
+  main.querySelectorAll('[data-open-coord]').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('[data-del-coord]')) return;
+      const found = state.cache.coordinators.find(x => x.ID_Materia === row.dataset.openCoord);
+      if (found) openCoordinatorDetailModal(found);
+    });
+  });
+
+  main.querySelectorAll('[data-del-coord]').forEach(btn => {
+    btn.addEventListener('click', async e => {
+      e.stopPropagation();
+      btn.disabled = true;
+      try {
+        await apiPost('deleteCoordinator', {
+          ID_Materia: btn.dataset.delCoord,
+          LP_Coordinador: btn.dataset.delCoordLp
+        }, { blockerText: 'Quitando coordinador...' });
+        showToast('Coordinador eliminado.', 'success');
+        renderCurrentTab();
+      } catch (err) {
+        showToast(err.message, 'error');
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+function openCoordinatorDetailModal(coord) {
+  const desigs = coord.designaciones || [];
+  const headers = ['Profesor Designado', 'LP', 'Aula', 'Especialidad', 'Horarios Chapero'];
+  const rows = desigs.map(d => [
+    d.Nombre_Profesor || '-',
+    d.LP_Profesor || '-',
+    d.Nombre_Aula || '-',
+    d.Especialidad || '-',
+    d.Horarios_Chapero || '-'
+  ]);
+
+  const title = `Coordinador · ${coord.Nombre_Coordinador} (${coord.Nombre_Materia})`;
+  const extraLines = [
+    `Coordinador: ${coord.Apellido ? `${coord.Apellido}, ${coord.Nombre}` : coord.Nombre_Coordinador} (LP ${coord.LP_Coordinador})`,
+    `Teléfono: ${coord.Telefono || '-'} · Materia coordinada: ${coord.Nombre_Materia}`
+  ];
+  const safeBase = `Coordinador_${coord.Apellido || coord.Nombre_Coordinador}_${coord.Nombre_Materia}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+  openModal(title, `
+    <div class="stack-md">
+      <div class="card stack-sm">
+        <div><strong>Nombre y Apellido:</strong> ${escapeHtml(coord.Nombre || '-')} ${escapeHtml(coord.Apellido || '')}</div>
+        <div><strong>Teléfono:</strong> ${escapeHtml(coord.Telefono || '-')}</div>
+        <div><strong>Materia:</strong> ${escapeHtml(coord.Nombre_Materia || '-')}</div>
+      </div>
+
+      <div class="row-gap" style="justify-content:space-between;">
+        <div class="card-title" style="margin:0;">Profesores designados en aulas (${desigs.length})</div>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-coord-excel">Exportar Excel</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-coord-pdf">Exportar PDF</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>${headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${headers.length}">No hay profesores asignados a esta materia en las aulas.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `);
+
+  document.getElementById('btn-exp-coord-excel').addEventListener('click', () => {
+    exportTableToExcel(safeBase, [...getSchoolHeaderLines(), ...extraLines], headers, rows);
+  });
+
+  document.getElementById('btn-exp-coord-pdf').addEventListener('click', () => {
+    exportTableToPdf(title, [...getSchoolHeaderLines(), ...extraLines], headers, rows);
   });
 }
 
@@ -1552,12 +1741,28 @@ function openClassroomForm(aula) {
 }
 
 /* =========================================================================
- * 6. MATERIAS
+ * 6. MATERIAS (DETALLE CON COORDINADOR + DOCENTES ASIGNADOS + EXPORTAR)
  * ========================================================================= */
 
 async function renderSubjectsTab(main) {
-  const subjects = await apiPost('listSubjects', {}, { block: false });
+  const [subjects, coordinators, assignments] = await Promise.all([
+    apiPost('listSubjects', {}, { block: false }),
+    apiPost('listCoordinators', {}, { block: false }),
+    apiPost('listAssignments', {}, { block: false })
+  ]);
+
   state.cache.subjects = subjects;
+  state.cache.coordinators = coordinators;
+  state.cache.assignments = assignments;
+
+  const coordByMat = {};
+  coordinators.forEach(c => { coordByMat[c.ID_Materia] = c; });
+
+  const asgsByMat = {};
+  assignments.forEach(a => {
+    if (!asgsByMat[a.ID_Materia]) asgsByMat[a.ID_Materia] = [];
+    asgsByMat[a.ID_Materia].push(a);
+  });
 
   main.innerHTML = `
     <div class="stack-md">
@@ -1566,11 +1771,13 @@ async function renderSubjectsTab(main) {
       <div class="stack-sm">
         ${subjects.map(m => {
           const esps = ['Seguridad', 'Bomberos', 'Comunicaciones'].filter(k => m[k] === 'SI').join(', ');
+          const coord = coordByMat[m.ID_Materia];
+          const profCount = (asgsByMat[m.ID_Materia] || []).length;
           return `
-            <div class="list-item">
+            <div class="list-item clickable" data-open-mat="${escapeAttr(m.ID_Materia)}">
               <div class="item-main">
                 <div class="item-title">${escapeHtml(m.Nombre_Materia)} <span class="item-meta">(${escapeHtml(m.ID_Materia)})</span></div>
-                <div class="item-meta">${escapeHtml(m.Regimen)} · Promocional: <strong>${escapeHtml(m.Promocional)}</strong> · Esp: ${escapeHtml(esps)}</div>
+                <div class="item-meta">${escapeHtml(m.Regimen)} · Promocional: <strong>${escapeHtml(m.Promocional)}</strong> · Esp: ${escapeHtml(esps)} · Coord: <strong>${escapeHtml(coord ? coord.Nombre_Coordinador : 'Sin asignar')}</strong> · Docentes: <strong>${profCount}</strong></div>
               </div>
               <div class="row-gap">
                 <span class="badge ${m.Activa === 'SI' ? 'badge-ok' : 'badge-bad'}">${m.Activa === 'SI' ? 'Activa' : 'Inactiva'}</span>
@@ -1585,11 +1792,79 @@ async function renderSubjectsTab(main) {
 
   bindBackToHomeButtons(main);
   document.getElementById('btn-new-mat').addEventListener('click', () => openSubjectForm(null));
+
+  main.querySelectorAll('[data-open-mat]').forEach(row => {
+    row.addEventListener('click', e => {
+      if (e.target.closest('[data-edit-mat]')) return;
+      const matId = row.dataset.openMat;
+      const found = state.cache.subjects.find(x => x.ID_Materia === matId);
+      if (found) {
+        openSubjectDetailModal(found, coordByMat[matId] || null, asgsByMat[matId] || []);
+      }
+    });
+  });
+
   main.querySelectorAll('[data-edit-mat]').forEach(btn => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', e => {
+      e.stopPropagation();
       const found = state.cache.subjects.find(x => x.ID_Materia === btn.dataset.editMat);
       openSubjectForm(found || null);
     });
+  });
+}
+
+function openSubjectDetailModal(mat, coord, matAssignments) {
+  const coordName = coord ? coord.Nombre_Coordinador : 'Sin asignar';
+  const headers = ['Docente Asignado', 'LP', 'Aula', 'Especialidad', 'Horarios Chapero'];
+  const rows = matAssignments.map(a => [
+    a.Nombre_Profesor || a.LP_Profesor || '-',
+    a.LP_Profesor || '-',
+    a.Nombre_Aula || a.ID_Aula || '-',
+    a.Especialidad || '-',
+    a.Horarios_Chapero || '-'
+  ]);
+
+  const title = `Materia · ${mat.Nombre_Materia}`;
+  const extraLines = [
+    `Materia: ${mat.Nombre_Materia} (${mat.ID_Materia}) · Régimen: ${mat.Regimen || '-'}`,
+    `Coordinador: ${coordName}`
+  ];
+  const safeBase = `Materia_${mat.Nombre_Materia}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+  openModal(title, `
+    <div class="stack-md">
+      <div class="card stack-sm">
+        <div><strong>Materia:</strong> ${escapeHtml(mat.Nombre_Materia)}</div>
+        <div><strong>Coordinador:</strong> ${escapeHtml(coordName)}${coord && coord.Telefono && coord.Telefono !== '-' ? ` · Tel: ${escapeHtml(coord.Telefono)}` : ''}</div>
+      </div>
+
+      <div class="row-gap" style="justify-content:space-between;">
+        <div class="card-title" style="margin:0;">Docentes asignados (${matAssignments.length})</div>
+        <div class="row-gap">
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-mat-excel">Exportar Excel</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-exp-mat-pdf">Exportar PDF</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>${headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr>
+          </thead>
+          <tbody>
+            ${rows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${headers.length}">Sin docentes asignados a esta materia.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `);
+
+  document.getElementById('btn-exp-mat-excel').addEventListener('click', () => {
+    exportTableToExcel(safeBase, [...getSchoolHeaderLines(), ...extraLines], headers, rows);
+  });
+
+  document.getElementById('btn-exp-mat-pdf').addEventListener('click', () => {
+    exportTableToPdf(title, [...getSchoolHeaderLines(), ...extraLines], headers, rows);
   });
 }
 
@@ -2552,7 +2827,7 @@ function exportChaperoPdf(aula, hours, currentGrid, matMap, profBySubject, cfg) 
 }
 
 /* =========================================================================
- * 10. CARGA DE CALIFICACIONES
+ * 10. CARGA DE CALIFICACIONES (CON COLUMNA FINAL PARA TODOS / EDITA ADMIN)
  * ========================================================================= */
 
 function round3Client(num) {
@@ -2617,21 +2892,32 @@ function computeLiveRow(raw, subject, cfg) {
   }
 
   let condicion = 'Cursando';
+  let promociona = false;
+
   if (!esPromocional) {
     condicion = 'No promocional';
+    promociona = false;
   } else if (promP1 !== '' && promP2 !== '') {
     if (Number(promP1) < minParcial || Number(promP2) < minParcial || Number(promFinal) < minProm) {
       condicion = 'No promocional';
+      promociona = false;
     } else {
       condicion = 'Promocional';
+      promociona = true;
     }
   }
 
-  return { promP1, promP2, promFinal, condicion };
+  return { promP1, promP2, promFinal, condicion, promociona };
+}
+
+function canAdminEditFinalForRow(live, subject) {
+  const esPromocional = String(subject ? subject.Promocional : 'SI').toUpperCase() === 'SI';
+  if (!esPromocional) return true;
+  return !live.promociona;
 }
 
 function collectCurrentGradesTableData(container, fallbackRows, subjectObj, cfg) {
-  const headers = ['LP', 'Apellido y Nombre', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'Condición'];
+  const headers = ['LP', 'Apellido y Nombre', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'Condición', 'FINAL'];
   const exportRows = [];
 
   container.querySelectorAll('tbody tr').forEach((tr, idx) => {
@@ -2640,6 +2926,8 @@ function collectCurrentGradesTableData(container, fallbackRows, subjectObj, cfg)
     tr.querySelectorAll('input.grade-input').forEach(inp => {
       raw[inp.dataset.f] = inp.value.trim();
     });
+    const finInp = tr.querySelector('input.final-grade-input');
+    const finalVal = finInp ? finInp.value.trim() : String(baseRow.FINAL || '').trim();
     const live = computeLiveRow(raw, subjectObj, cfg);
     const fmt = v => (v === '' || v === null || v === undefined ? '-' : v);
 
@@ -2655,7 +2943,8 @@ function collectCurrentGradesTableData(container, fallbackRows, subjectObj, cfg)
       raw.P2_Rec ? fmt(raw.P2_Rec) : '-',
       fmt(live.promP2),
       fmt(live.promFinal),
-      live.condicion
+      live.condicion,
+      finalVal ? fmt(finalVal) : '-'
     ]);
   });
 
@@ -2744,7 +3033,8 @@ async function renderGradesTab(main) {
         .filter(r => String(r.Estado || 'Alta').toLowerCase() !== 'baja')
         .sort((a, b) => sortByApellidoNombre({ Apellido: a.Apellido, Nombre: a.Nombre }, { Apellido: b.Apellido, Nombre: b.Nombre }));
       const meta = resp.meta || {};
-      state.profSelection = { idAula, idMateria, subject: subjectObj, meta, grades: rows };
+      const effectiveSubject = Object.assign({}, subjectObj, meta.Promocional ? { Promocional: meta.Promocional } : {});
+      state.profSelection = { idAula, idMateria, subject: effectiveSubject, meta, grades: rows };
 
       container.innerHTML = `
         <div class="card stack-md">
@@ -2777,12 +3067,20 @@ async function renderGradesTab(main) {
                   <th>Prom P2</th>
                   <th>Prom Gral</th>
                   <th>Condición</th>
+                  <th>FINAL</th>
                 </tr>
               </thead>
               <tbody>
                 ${rows.map((r, idx) => {
                   const rowBaja = String(r.Estado || '').toLowerCase() === 'baja';
                   const dis = isLocked || rowBaja ? 'disabled' : '';
+                  const liveInit = computeLiveRow(r, effectiveSubject, state.cache.config || {});
+                  const finEditable = isAdmin && !rowBaja && canAdminEditFinalForRow(liveInit, effectiveSubject);
+                  const finVal = r.FINAL !== undefined && r.FINAL !== null ? r.FINAL : '';
+                  const finalCellHtml = isAdmin
+                    ? `<input class="grade-input final-grade-input" data-final="1" value="${escapeAttr(finVal)}" ${finEditable ? '' : 'disabled'} />`
+                    : `<span>${finVal === '' ? '-' : escapeHtml(finVal)}</span>`;
+
                   return `
                     <tr data-row-idx="${idx}">
                       <td>${escapeHtml(r.LP_Alumno)}</td>
@@ -2797,6 +3095,7 @@ async function renderGradesTab(main) {
                       <td class="cell-p2"><strong>${r.Prom_P2 === '' ? '-' : r.Prom_P2}</strong></td>
                       <td class="cell-pf"><strong>${r.Prom_Final === '' ? '-' : r.Prom_Final}</strong></td>
                       <td class="cell-cond"><span class="badge badge-info">${escapeHtml(rowBaja ? 'Baja' : (r.Condicion || 'Cursando'))}</span></td>
+                      <td class="cell-final">${finalCellHtml}</td>
                     </tr>
                   `;
                 }).join('')}
@@ -2808,19 +3107,30 @@ async function renderGradesTab(main) {
 
       const recalcRow = tr => {
         const raw = {};
-        tr.querySelectorAll('input.grade-input').forEach(inp => {
+        tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
           raw[inp.dataset.f] = inp.value;
         });
-        const live = computeLiveRow(raw, subjectObj, state.cache.config || {});
+        const live = computeLiveRow(raw, effectiveSubject, state.cache.config || {});
         tr.querySelector('.cell-p1').innerHTML = `<strong>${live.promP1 === '' ? '-' : live.promP1}</strong>`;
         tr.querySelector('.cell-p2').innerHTML = `<strong>${live.promP2 === '' ? '-' : live.promP2}</strong>`;
         tr.querySelector('.cell-pf').innerHTML = `<strong>${live.promFinal === '' ? '-' : live.promFinal}</strong>`;
         tr.querySelector('.cell-cond').innerHTML = `<span class="badge badge-info">${escapeHtml(live.condicion)}</span>`;
+
+        if (isAdmin) {
+          const finInp = tr.querySelector('input.final-grade-input');
+          if (finInp) {
+            const allowed = canAdminEditFinalForRow(live, effectiveSubject);
+            finInp.disabled = !allowed;
+            if (!allowed) {
+              finInp.value = '';
+            }
+          }
+        }
       };
 
       container.querySelectorAll('tbody tr').forEach(tr => {
         recalcRow(tr);
-        tr.querySelectorAll('input.grade-input').forEach(inp => {
+        tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
           inp.addEventListener('input', () => recalcRow(tr));
         });
       });
@@ -2832,12 +3142,12 @@ async function renderGradesTab(main) {
       const safeFile = `Calificaciones_${(meta.Nombre_Aula || idAula)}_${(meta.Nombre_Materia || idMateria)}`.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
       document.getElementById('btn-export-course-excel').addEventListener('click', () => {
-        const { headers, exportRows } = collectCurrentGradesTableData(container, rows, subjectObj, state.cache.config || {});
+        const { headers, exportRows } = collectCurrentGradesTableData(container, rows, effectiveSubject, state.cache.config || {});
         exportTableToExcel(safeFile, headerLines, headers, exportRows);
       });
 
       document.getElementById('btn-export-course-pdf').addEventListener('click', () => {
-        exportAulaSinglePagePdf(container, rows, subjectObj, state.cache.config || {}, meta, idAula, idMateria);
+        exportAulaSinglePagePdf(container, rows, effectiveSubject, state.cache.config || {}, meta, idAula, idMateria);
       });
 
       document.getElementById('btn-save-all-grades').addEventListener('click', async () => {
@@ -2847,9 +3157,13 @@ async function renderGradesTab(main) {
         container.querySelectorAll('tbody tr').forEach((tr, i) => {
           if (String(rows[i].Estado || '').toLowerCase() === 'baja') return;
           const item = { LP_Alumno: rows[i].LP_Alumno };
-          tr.querySelectorAll('input.grade-input').forEach(inp => {
+          tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
             item[inp.dataset.f] = inp.value.trim();
           });
+          if (isAdmin) {
+            const finInp = tr.querySelector('input.final-grade-input');
+            item.FINAL = finInp && !finInp.disabled ? finInp.value.trim() : '';
+          }
           items.push(item);
         });
 
@@ -2884,9 +3198,11 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
   container.querySelectorAll('tbody tr').forEach((tr, idx) => {
     const baseRow = rows[idx] || {};
     const raw = {};
-    tr.querySelectorAll('input.grade-input').forEach(inp => {
+    tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
       raw[inp.dataset.f] = inp.value.trim();
     });
+    const finInp = tr.querySelector('input.final-grade-input');
+    const finalVal = finInp ? finInp.value.trim() : String(baseRow.FINAL || '').trim();
     const live = computeLiveRow(raw, subjectObj, cfg);
 
     bodyRows.push(`
@@ -2903,6 +3219,7 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
         <td class="num">${escapeHtml(raw.P2_Rec ? fmt(raw.P2_Rec) : '-')}</td>
         <td class="num"><strong>${escapeHtml(fmt(live.promP2))}</strong></td>
         <td class="num"><strong>${escapeHtml(fmt(live.promFinal))}</strong></td>
+        <td class="num"><strong>${escapeHtml(finalVal ? fmt(finalVal) : '-')}</strong></td>
       </tr>
     `);
   });
@@ -2988,10 +3305,11 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
             <th class="num">P2 Rec</th>
             <th class="num">Prom P2</th>
             <th class="num">Prom Gral</th>
+            <th class="num">FINAL</th>
           </tr>
         </thead>
         <tbody>
-          ${bodyRows.join('') || '<tr><td colspan="12">Sin alumnos activos.</td></tr>'}
+          ${bodyRows.join('') || '<tr><td colspan="13">Sin alumnos activos.</td></tr>'}
         </tbody>
       </table>
       <div class="signature-box">
@@ -3014,6 +3332,7 @@ async function renderReportsTab(main) {
       ${renderSectionHeader('7. Reportes Académicos')}
       <div class="subtabs" id="report-subtabs">
         <button type="button" class="subtab-btn ${state.activeReportSubtab === 'promocionales' ? 'active' : ''}" data-rsub="promocionales">Promocionales a Final</button>
+        <button type="button" class="subtab-btn ${state.activeReportSubtab === 'aplazados' ? 'active' : ''}" data-rsub="aplazados">Aplazados</button>
         <button type="button" class="subtab-btn ${state.activeReportSubtab === 'merito' ? 'active' : ''}" data-rsub="merito">Orden de Mérito</button>
         <button type="button" class="subtab-btn ${state.activeReportSubtab === 'dragoneantes' ? 'active' : ''}" data-rsub="dragoneantes">Dragoneantes</button>
         <button type="button" class="subtab-btn ${state.activeReportSubtab === 'faltantes' ? 'active' : ''}" data-rsub="faltantes">Notas Faltantes</button>
@@ -3041,8 +3360,37 @@ async function renderReportsTab(main) {
     if (state.activeReportSubtab === 'promocionales') {
       const list = data.promocionalesAFinal || [];
       reportTitle = 'Promocionales a Final';
-      headers = ['#', 'LP', 'Apellido', 'Nombre', 'Aula', 'Especialidad', 'Materia', 'Prom P1', 'Prom P2', 'Condición'];
-      rows = list.map((r, i) => [i + 1, r.LP, r.Apellido, r.Nombre, r.Nombre_Aula, r.Especialidad, r.Nombre_Materia, r.Prom_P1 || '-', r.Prom_P2 || '-', r.Condicion || 'No promocional']);
+      headers = ['#', 'LP', 'Apellido', 'Nombre', 'Aula', 'Especialidad', 'Materia', 'Profesor', 'Prom P1', 'Prom P2', 'Condición'];
+      rows = list.map((r, i) => [
+        i + 1,
+        r.LP,
+        r.Apellido,
+        r.Nombre,
+        r.Nombre_Aula,
+        r.Especialidad,
+        r.Nombre_Materia,
+        r.Profesor || 'Sin asignar',
+        r.Prom_P1 || '-',
+        r.Prom_P2 || '-',
+        r.Condicion || 'No promocional'
+      ]);
+    } else if (state.activeReportSubtab === 'aplazados') {
+      const list = data.aplazados || [];
+      reportTitle = 'Aplazados';
+      headers = ['#', 'LP', 'Nombre', 'Apellido', 'Aula', 'Materia', 'Profesor', 'Nota Aplazada'];
+      rows = list.map((r, i) => {
+        const items = r.items || [];
+        return [
+          i + 1,
+          r.LP,
+          r.Nombre,
+          r.Apellido,
+          items.map(it => it.Nombre_Aula || '-').join('\n'),
+          items.map(it => it.Nombre_Materia || '-').join('\n'),
+          items.map(it => it.Profesor || 'Sin asignar').join('\n'),
+          items.map(it => it.Nota_Aplazada || '-').join('\n')
+        ];
+      });
     } else if (state.activeReportSubtab === 'merito') {
       const list = data.ordenMerito || [];
       reportTitle = 'Orden de Mérito';
@@ -3107,7 +3455,7 @@ async function renderReportsTab(main) {
             </thead>
             <tbody>
               ${pg.slice.map(r => `
-                <tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>
+                <tr>${r.map(c => `<td>${formatMultilineCellHtml(c)}</td>`).join('')}</tr>
               `).join('') || `<tr><td colspan="${headers.length}">Sin registros para mostrar.</td></tr>`}
             </tbody>
           </table>
@@ -3169,7 +3517,7 @@ function exportTableToExcel(fileBaseName, headerLines, headers, rows) {
           ${metaRowsHtml}
           <tr>${headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr>
         </thead>
-        <tbody>${rows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody>
+        <tbody>${rows.map(r => `<tr>${r.map(c => `<td>${formatMultilineCellExcel(c)}</td>`).join('')}</tr>`).join('')}</tbody>
       </table>
     </body>
     </html>
@@ -3217,7 +3565,7 @@ function exportTableToPdf(reportTitle, headerLines, headers, rows) {
         <table>
           <thead><tr>${headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr></thead>
           <tbody>
-            ${chunk.map(r => `<tr class="keep-row">${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${headers.length}">Sin registros.</td></tr>`}
+            ${chunk.map(r => `<tr class="keep-row">${r.map(c => `<td>${formatMultilineCellHtml(c)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${headers.length}">Sin registros.</td></tr>`}
           </tbody>
         </table>
       </section>
@@ -3242,7 +3590,7 @@ function exportTableToPdf(reportTitle, headerLines, headers, rows) {
         table { width: 100%; border-collapse: collapse; font-size: 11px; }
         thead { display: table-header-group; }
         tr.keep-row { break-inside: avoid; page-break-inside: avoid; }
-        th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
+        th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; vertical-align: top; }
         th { background: #f1f5f9; }
       </style>
     </head>
