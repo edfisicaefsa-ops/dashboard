@@ -704,7 +704,7 @@ function openUserForm(user) {
 }
 
 /* =========================================================================
- * 2. PROFESORES (BUSCADOR POR APELLIDO + TELÉFONO + CHAPERO + EXPORTAR)
+ * 2. PROFESORES (BUSCADOR POR APELLIDO + EDITAR + TELÉFONO + CHAPERO + EXPORTAR)
  * ========================================================================= */
 
 async function renderProfessorsAdminTab(main) {
@@ -714,6 +714,8 @@ async function renderProfessorsAdminTab(main) {
     apiPost('listClassrooms', {}, { block: false }),
     apiPost('listSubjects', {}, { block: false })
   ]);
+
+  state.cache.users = users;
 
   const aulaMap = {};
   classrooms.forEach(c => { aulaMap[c.ID_Aula] = c; });
@@ -769,12 +771,24 @@ async function renderProfessorsAdminTab(main) {
           <div class="item-title">${escapeHtml(p.Apellido)}, ${escapeHtml(p.Nombre)} · LP ${escapeHtml(p.LP)}</div>
           <div class="item-meta">Usuario: <strong>${escapeHtml(p.Usuario)}</strong>${p.Email ? ` · Correo: ${escapeHtml(p.Email)}` : ' · Sin correo'}${p.Telefono ? ` · Teléfono: ${escapeHtml(p.Telefono)}` : ' · Sin teléfono'}</div>
         </div>
-        <span class="badge ${p.Activo === 'SI' ? 'badge-ok' : 'badge-bad'}">${p.Activo === 'SI' ? 'Activo' : 'Inactivo'}</span>
+        <div class="row-gap">
+          <span class="badge ${p.Activo === 'SI' ? 'badge-ok' : 'badge-bad'}">${p.Activo === 'SI' ? 'Activo' : 'Inactivo'}</span>
+          <button type="button" class="btn btn-secondary btn-sm" data-edit-prof="${escapeAttr(p.LP)}">Editar</button>
+        </div>
       </div>
     `).join('') || '<div class="card">No se encontraron profesores con ese apellido.</div>';
 
+    listEl.querySelectorAll('[data-edit-prof]').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        const found = state.cache.users.find(x => x.LP === btn.dataset.editProf);
+        if (found) openUserForm(found);
+      });
+    });
+
     listEl.querySelectorAll('[data-open-prof]').forEach(row => {
-      row.addEventListener('click', () => {
+      row.addEventListener('click', e => {
+        if (e.target.closest('[data-edit-prof]')) return;
         const prof = profs.find(x => x.LP === row.dataset.openProf);
         if (!prof) return;
         const desigs = getDesignationsForProf(prof.LP);
@@ -1321,7 +1335,7 @@ async function renderAssignmentsTab(main) {
 }
 
 /* =========================================================================
- * COORDINADORES (SECCIÓN ADMIN)
+ * 12. COORDINADORES (SECCIÓN ADMIN)
  * ========================================================================= */
 
 async function renderCoordinatorsTab(main) {
@@ -3326,6 +3340,54 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
  * 7. REPORTES
  * ========================================================================= */
 
+function getFailedPeriodsForReportRow(row) {
+  const minAplazo = Number((state.cache.config && state.cache.config.Parcial_Minimo_Promocion) || 4);
+  const p1Raw = row.Prom_P1;
+  const p2Raw = row.Prom_P2;
+  const p1Num = (p1Raw !== '' && p1Raw !== null && p1Raw !== undefined && !isNaN(Number(p1Raw))) ? Number(p1Raw) : null;
+  const p2Num = (p2Raw !== '' && p2Raw !== null && p2Raw !== undefined && !isNaN(Number(p2Raw))) ? Number(p2Raw) : null;
+
+  const failed = [];
+  if (p1Num !== null && p1Num < minAplazo) {
+    failed.push(`Prom. 1° Período (${p1Num})`);
+  }
+  if (p2Num !== null && p2Num < minAplazo) {
+    failed.push(`Prom. 2° Período (${p2Num})`);
+  }
+  return failed;
+}
+
+function buildAplazadosList(data) {
+  if (Array.isArray(data.aplazados)) {
+    return data.aplazados;
+  }
+  const sourceRows = Array.isArray(data.promocionalesAFinal) ? data.promocionalesAFinal : [];
+  const grouped = new Map();
+
+  sourceRows.forEach(r => {
+    const failed = getFailedPeriodsForReportRow(r);
+    if (failed.length === 0) return;
+
+    const lpKey = String(r.LP || '').trim();
+    if (!grouped.has(lpKey)) {
+      grouped.set(lpKey, {
+        LP: r.LP,
+        Nombre: r.Nombre,
+        Apellido: r.Apellido,
+        items: []
+      });
+    }
+    grouped.get(lpKey).items.push({
+      Nombre_Aula: r.Nombre_Aula || '-',
+      Nombre_Materia: r.Nombre_Materia || '-',
+      Profesor: r.Profesor || 'Sin asignar',
+      Nota_Aplazada: failed.join(' · ')
+    });
+  });
+
+  return Array.from(grouped.values()).sort(sortByApellidoNombre);
+}
+
 async function renderReportsTab(main) {
   main.innerHTML = `
     <div class="stack-md">
@@ -3375,7 +3437,7 @@ async function renderReportsTab(main) {
         r.Condicion || 'No promocional'
       ]);
     } else if (state.activeReportSubtab === 'aplazados') {
-      const list = data.aplazados || [];
+      const list = buildAplazadosList(data);
       reportTitle = 'Aplazados';
       headers = ['#', 'LP', 'Nombre', 'Apellido', 'Aula', 'Materia', 'Profesor', 'Nota Aplazada'];
       rows = list.map((r, i) => {
