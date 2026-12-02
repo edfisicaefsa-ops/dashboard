@@ -419,14 +419,14 @@ function renderAdminHomeTab(main) {
     { tab: 'profesores', title: '2. Profesores', desc: 'Buscar por apellido, ver designaciones y horarios en el Chapero' },
     { tab: 'alumnos', title: '3. Alumnos', desc: 'Altas/bajas, filtros, carga masiva y detalle con profesor' },
     { tab: 'asignaciones', title: '4. Asignaciones', desc: 'Vincular profesor, aula y materia' },
-    { tab: 'coordinadores', title: '12.Coordinadores', desc: 'Asignar coordinadores por materia y ver designaciones en aulas' },
     { tab: 'aulas', title: '5. Aulas', desc: 'Gestión de divisiones y especialidades' },
     { tab: 'materias', title: '6. Materias', desc: 'Asignaturas, régimen, promoción, coordinador y docentes por aula' },
     { tab: 'reportes', title: '7. Reportes', desc: 'Promocionales, aplazados, mérito, dragoneantes, faltantes y bajas' },
     { tab: 'config', title: '8. Configuración', desc: 'Escudo, horarios, recuperación, exportar año y blanqueo' },
     { tab: 'chapero', title: '9. Chapero', desc: 'Horarios semanales por aula y exportación PDF' },
     { tab: 'prof-notas', title: '10. Carga de Calificaciones', desc: 'Cargar notas, nota FINAL por admin y exportar planillas' },
-    { tab: 'presentismo', title: '11. Presentismo', desc: 'Ausencias por aula, bedel/sub-bedel e informe por fecha' }
+    { tab: 'presentismo', title: '11. Presentismo', desc: 'Ausencias por aula, bedel/sub-bedel e informe por fecha' },
+    { tab: 'coordinadores', title: '12. Coordinadores', desc: 'Asignar coordinadores por materia y ver designaciones en aulas' }
   ];
 
   main.innerHTML = `
@@ -1345,7 +1345,7 @@ async function renderCoordinatorsTab(main) {
 
   main.innerHTML = `
     <div class="stack-md">
-      ${renderSectionHeader('12.Coordinadores por Materia')}
+      ${renderSectionHeader('12. Coordinadores por Materia')}
 
       <form id="coordinator-form" class="card stack-md">
         <div class="card-title" style="margin:0;">Asignar Coordinador</div>
