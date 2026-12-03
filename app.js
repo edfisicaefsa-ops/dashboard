@@ -4,6 +4,7 @@ const BRANDING_KEY = 'efsa_branding_v1';
 const PAGE_SIZE_30 = 30;
 const ALLOWED_SHIELD_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const MAX_SHIELD_RAW_BYTES = 5 * 1024 * 1024;
+const MAX_SHIELD_CELL_CHARS = 46000;
 const CHAPERO_DAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'];
 const DEFAULT_RECOVERY_MSG = 'Si desea recuperar su contraseña comunicarse con la Div. Estudios.';
 
@@ -59,7 +60,7 @@ function setUiBlocked(blocked, text = 'Procesando solicitud...') {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -84,9 +85,12 @@ document.addEventListener('DOMContentLoaded', () => {
   if (saved) {
     try {
       state.session = JSON.parse(saved);
-      enterApp();
-    } catch (_) {
-      sessionStorage.removeItem(SESSION_KEY);
+      await enterApp();
+    } catch (err) {
+      logout();
+      if (err && err.message) {
+        showToast(err.message, 'error');
+      }
     }
   }
 });
@@ -139,7 +143,14 @@ async function apiPost(action, payload = {}, opts = {}) {
       body: JSON.stringify(body)
     });
 
-    const json = await res.json();
+    const text = await res.text();
+    let json;
+    try {
+      json = JSON.parse(text);
+    } catch (_) {
+      throw new Error('Respuesta inválida del servidor.');
+    }
+
     if (!json.ok) {
       throw new Error(json.error || 'Error en la operación.');
     }
@@ -299,10 +310,17 @@ function logout() {
 }
 
 async function enterApp() {
+  const u = state.session;
+  if (!u) {
+    logout();
+    return;
+  }
+
+  const boot = await apiPost('getBootstrap', {}, { blockerText: 'Cargando datos del sistema...' });
+
   document.getElementById('login-view').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
 
-  const u = state.session;
   const rol = String(u.Rol || '').toLowerCase();
   const isAdmin = rol === 'admin';
   const isBedel = rol === 'bedel';
@@ -316,7 +334,6 @@ async function enterApp() {
     btnChangePwd.classList.remove('hidden');
   }
 
-  const boot = await apiPost('getBootstrap', {}, { blockerText: 'Cargando datos del sistema...' });
   state.bootstrap = boot;
   state.cache.config = boot.config || {};
   state.cache.classrooms = boot.classrooms || [];
@@ -710,7 +727,7 @@ function openUserForm(user) {
 }
 
 /* =========================================================================
- * 2. PROFESORES (BUSCADOR POR APELLIDO + EDITAR + TELÉFONO + CHAPERO + EXPORTAR)
+ * 2. PROFESORES
  * ========================================================================= */
 
 async function renderProfessorsAdminTab(main) {
@@ -1089,7 +1106,7 @@ async function openStudentDetail(lp) {
 
     const fmt = v => (v === '' || v === null || v === undefined ? '-' : v);
 
-    const headers = ['Materia', 'Profesor', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'FINAL', 'Estado'];
+    const headers = ['Materia', 'Profesor', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Parcial', 'FINAL', 'Prom Gral', 'Rec Final', 'Prom Final', 'Estado'];
     const exportRows = (info.subjects || []).map(sub => [
       sub.Nombre_Materia,
       sub.Profesor || 'Sin asignar',
@@ -1101,8 +1118,11 @@ async function openStudentDetail(lp) {
       fmt(sub.P2_N2),
       fmt(sub.P2_Rec),
       fmt(sub.Prom_P2),
-      fmt(sub.Prom_Final),
+      fmt(sub.Promedio_Parcial),
       fmt(sub.FINAL),
+      fmt(sub.Promedio_General),
+      fmt(sub.REC_FINAL),
+      fmt(sub.Promedio_Final ?? sub.Prom_Final),
       sub.estado
     ]);
 
@@ -1141,8 +1161,11 @@ async function openStudentDetail(lp) {
                 <th>P2 N2</th>
                 <th>P2 Rec</th>
                 <th>Prom P2</th>
-                <th>Prom Gral</th>
+                <th>Prom Parcial</th>
                 <th>FINAL</th>
+                <th>Prom Gral</th>
+                <th>Rec Final</th>
+                <th>Prom Final</th>
                 <th>Estado</th>
               </tr>
             </thead>
@@ -1159,8 +1182,11 @@ async function openStudentDetail(lp) {
                   <td>${fmt(sub.P2_N2)}</td>
                   <td>${fmt(sub.P2_Rec)}</td>
                   <td><strong>${fmt(sub.Prom_P2)}</strong></td>
-                  <td><strong>${fmt(sub.Prom_Final)}</strong></td>
+                  <td><strong>${fmt(sub.Promedio_Parcial)}</strong></td>
                   <td><strong>${fmt(sub.FINAL)}</strong></td>
+                  <td><strong>${fmt(sub.Promedio_General)}</strong></td>
+                  <td><strong>${fmt(sub.REC_FINAL)}</strong></td>
+                  <td><strong>${fmt(sub.Promedio_Final ?? sub.Prom_Final)}</strong></td>
                   <td><span class="badge ${sub.requiereFinal ? 'badge-warn' : 'badge-ok'}">${escapeHtml(sub.estado)}</span></td>
                 </tr>
               `).join('')}
@@ -1761,7 +1787,7 @@ function openClassroomForm(aula) {
 }
 
 /* =========================================================================
- * 6. MATERIAS (DETALLE CON COORDINADOR + DOCENTES ASIGNADOS + EXPORTAR)
+ * 6. MATERIAS
  * ========================================================================= */
 
 async function renderSubjectsTab(main) {
@@ -1983,7 +2009,7 @@ function openSubjectForm(mat) {
 }
 
 /* =========================================================================
- * 11. PRESENTISMO · VISTA DE BEDEL / SUB-BEDEL (BORRADOR + GUARDAR)
+ * 11. PRESENTISMO · VISTA DE BEDEL / SUB-BEDEL
  * ========================================================================= */
 
 async function renderBedelWorkspaceTab(main) {
@@ -2169,7 +2195,7 @@ async function renderBedelWorkspaceTab(main) {
 }
 
 /* =========================================================================
- * 11. PRESENTISMO · VISTA DE ADMIN (AULAS, BEDEL/SUB-BEDEL, INFORME POR FECHA)
+ * 11. PRESENTISMO · VISTA DE ADMIN
  * ========================================================================= */
 
 async function renderPresentismoAdminTab(main) {
@@ -2528,7 +2554,7 @@ async function openStudentAttendanceModal(lp) {
 }
 
 /* =========================================================================
- * 9. CHAPERO (HORARIOS POR AULA DE LUNES A VIERNES + EXPORTACIÓN PDF)
+ * 9. CHAPERO
  * ========================================================================= */
 
 function getHoursConfig(cfg = {}) {
@@ -2816,7 +2842,7 @@ function exportChaperoPdf(aula, hours, currentGrid, matMap, profBySubject, cfg) 
     </head>
     <body>
       <div class="doc-header">
-        ${escudo ? `<img class="doc-escudo" src="${escudo}" alt="Escudo" />` : ''}
+        ${escudo ? `<img class="doc-escudo" src="${escapeAttr(escudo)}" alt="Escudo" />` : ''}
         <div>
           <div class="doc-inst">${escapeHtml(inst)}</div>
           <div class="doc-sub">${ciclo ? `Ciclo Lectivo ${escapeHtml(ciclo)} · ` : ''}Emitido: ${escapeHtml(issuedAt)}</div>
@@ -2847,11 +2873,11 @@ function exportChaperoPdf(aula, hours, currentGrid, matMap, profBySubject, cfg) 
 }
 
 /* =========================================================================
- * 10. CARGA DE CALIFICACIONES (BOTONES POR AULA PARA ADMIN + COLUMNA FINAL)
+ * 10. CARGA DE CALIFICACIONES
  * ========================================================================= */
 
 function round3Client(num) {
-  return Math.round(Number(num) * 1000) / 1000;
+  return Math.round((Number(num) + Number.EPSILON) * 1000) / 1000;
 }
 
 function parseGradeClient(val) {
@@ -2863,9 +2889,22 @@ function parseGradeClient(val) {
   return round3Client(n);
 }
 
+function isValidGradeText(val) {
+  const s = String(val === undefined || val === null ? '' : val).trim().replace(',', '.');
+  if (s === '') return true;
+  const n = Number(s);
+  return !isNaN(n) && n >= 1 && n <= 10;
+}
+
+function avgClient(list) {
+  const valid = (list || []).filter(v => v !== null && !isNaN(v));
+  if (valid.length === 0) return '';
+  return round3Client(valid.reduce((a, b) => a + b, 0) / valid.length);
+}
+
 function computeLiveRow(raw, subject, cfg) {
-  const minProm = Number(cfg.Nota_Minima_Aprobacion || 6);
-  const minParcial = Number(cfg.Parcial_Minimo_Promocion || 4);
+  const minAprob = Number((cfg && (cfg.Nota_Minima_Aprobacion || cfg.nota_minima_aprobacion)) || 6);
+  const minParcial = Number((cfg && cfg.Parcial_Minimo_Promocion) || 4);
   const esPromocional = String(subject ? subject.Promocional : 'SI').toUpperCase() === 'SI';
 
   const p1n1 = parseGradeClient(raw.P1_N1);
@@ -2876,78 +2915,152 @@ function computeLiveRow(raw, subject, cfg) {
   const p2n2 = parseGradeClient(raw.P2_N2);
   const p2rec = parseGradeClient(raw.P2_Rec);
 
-  let promP1 = '';
-  const p1Vals = [p1n1, p1n2].filter(v => v !== null);
-  if (p1rec !== null && p1Vals.length > 0) {
-    const minIdx = p1n1 !== null && p1n2 !== null ? (p1n1 <= p1n2 ? 0 : 1) : 0;
-    const base = p1Vals.slice();
-    if (p1rec > base[minIdx]) base[minIdx] = p1rec;
-    promP1 = round3Client(base.reduce((a, b) => a + b, 0) / base.length);
-  } else if (p1rec !== null) {
-    promP1 = round3Client(p1rec);
-  } else if (p1Vals.length > 0) {
-    promP1 = round3Client(p1Vals.reduce((a, b) => a + b, 0) / p1Vals.length);
-  }
+  const finalVal = parseGradeClient(raw.FINAL);
+  const recFinalVal = parseGradeClient(raw.REC_FINAL);
 
-  let promP2 = '';
-  const p2Vals = [p2n1, p2n2].filter(v => v !== null);
-  if (p2rec !== null && p2Vals.length > 0) {
-    const minIdx = p2n1 !== null && p2n2 !== null ? (p2n1 <= p2n2 ? 0 : 1) : 0;
-    const base = p2Vals.slice();
-    if (p2rec > base[minIdx]) base[minIdx] = p2rec;
-    promP2 = round3Client(base.reduce((a, b) => a + b, 0) / base.length);
-  } else if (p2rec !== null) {
-    promP2 = round3Client(p2rec);
-  } else if (p2Vals.length > 0) {
-    promP2 = round3Client(p2Vals.reduce((a, b) => a + b, 0) / p2Vals.length);
-  }
+  const p1Inputs = p1rec !== null
+    ? [p1n1, p1n2, p1rec].filter(v => v !== null)
+    : [p1n1, p1n2].filter(v => v !== null);
+  const promP1 = avgClient(p1Inputs);
 
-  let promFinal = '';
+  const p2Inputs = p2rec !== null
+    ? [p2n1, p2n2, p2rec].filter(v => v !== null)
+    : [p2n1, p2n2].filter(v => v !== null);
+  const promP2 = avgClient(p2Inputs);
+
+  let promedioParcial = '';
   if (promP1 !== '' && promP2 !== '') {
-    promFinal = round3Client((Number(promP1) + Number(promP2)) / 2);
+    promedioParcial = round3Client((Number(promP1) + Number(promP2)) / 2);
   } else if (promP1 !== '') {
-    promFinal = round3Client(promP1);
+    promedioParcial = round3Client(promP1);
   } else if (promP2 !== '') {
-    promFinal = round3Client(promP2);
+    promedioParcial = round3Client(promP2);
   }
 
-  let condicion = 'Cursando';
-  let promociona = false;
+  const hayAplazoParcial =
+    (p1n1 !== null && p1n1 < minParcial) ||
+    (p1n2 !== null && p1n2 < minParcial) ||
+    (p2n1 !== null && p2n1 < minParcial) ||
+    (p2n2 !== null && p2n2 < minParcial) ||
+    (promP1 !== '' && Number(promP1) < minParcial) ||
+    (promP2 !== '' && Number(promP2) < minParcial);
 
-  if (!esPromocional) {
-    condicion = 'No promocional';
-    promociona = false;
-  } else if (promP1 !== '' && promP2 !== '') {
-    if (Number(promP1) < minParcial || Number(promP2) < minParcial || Number(promFinal) < minProm) {
-      condicion = 'No promocional';
-      promociona = false;
+  const completosPeriodos = promP1 !== '' && promP2 !== '';
+  const promociono =
+    esPromocional &&
+    completosPeriodos &&
+    !hayAplazoParcial &&
+    Number(promedioParcial) >= minAprob;
+
+  const finalDesaprobado = finalVal !== null && finalVal < minAprob;
+  const finalAprobado = finalVal !== null && finalVal >= minAprob;
+  const recFinalDesaprobado = recFinalVal !== null && recFinalVal < minAprob;
+  const recFinalAprobado = recFinalVal !== null && recFinalVal >= minAprob;
+
+  let promedioGeneral = '';
+  let promedioFinal = '';
+  let condicion = 'Cursando';
+
+  if (promociono) {
+    condicion = 'Promocional';
+    promedioGeneral = promedioParcial;
+    promedioFinal = promedioParcial;
+  } else {
+    if (finalVal !== null && promedioParcial !== '') {
+      promedioGeneral = round3Client((Number(promedioParcial) + finalVal) / 2);
+    } else if (finalVal !== null) {
+      promedioGeneral = round3Client(finalVal);
+    }
+
+    if (recFinalVal !== null) {
+      const base = promedioGeneral !== ''
+        ? Number(promedioGeneral)
+        : (promedioParcial !== '' ? Number(promedioParcial) : null);
+      promedioFinal = base !== null ? round3Client((base + recFinalVal) / 2) : round3Client(recFinalVal);
+    } else if (promedioGeneral !== '') {
+      promedioFinal = promedioGeneral;
+    } else if (promedioParcial !== '') {
+      promedioFinal = promedioParcial;
+    }
+
+    if (finalAprobado) {
+      condicion = 'Aprobado (Final)';
+    } else if (recFinalAprobado) {
+      condicion = 'Aprobado (Rec. Final)';
+    } else if (finalDesaprobado) {
+      condicion = recFinalDesaprobado ? 'Desaprobado (Rec. Final)' : 'A Rec. Final';
+    } else if (completosPeriodos) {
+      condicion = 'A final';
     } else {
-      condicion = 'Promocional';
-      promociona = true;
+      condicion = 'Cursando';
     }
   }
 
-  return { promP1, promP2, promFinal, condicion, promociona };
+  return {
+    promP1,
+    promP2,
+    promedioParcial,
+    promedioGeneral,
+    promedioFinal,
+    promFinal: promedioFinal,
+    condicion,
+    promociono,
+    completosPeriodos
+  };
 }
 
-function canAdminEditFinalForRow(live, subject) {
-  const esPromocional = String(subject ? subject.Promocional : 'SI').toUpperCase() === 'SI';
-  if (!esPromocional) return true;
-  return !live.promociona;
+function getGradePermissionsForRow(live, raw, subject, cfg, isAdmin, rowBaja) {
+  const minAprob = Number((cfg && (cfg.Nota_Minima_Aprobacion || cfg.nota_minima_aprobacion)) || 6);
+  const finalVal = parseGradeClient(raw.FINAL);
+
+  if (!isAdmin || rowBaja || live.promociono) {
+    return {
+      finalEditable: false,
+      recFinalEditable: false
+    };
+  }
+
+  const finalEditable = live.completosPeriodos;
+  const recFinalEditable = finalVal !== null && finalVal < minAprob;
+
+  return {
+    finalEditable,
+    recFinalEditable
+  };
 }
 
 function collectCurrentGradesTableData(container, fallbackRows, subjectObj, cfg) {
-  const headers = ['LP', 'Apellido y Nombre', 'P1 N1', 'P1 N2', 'P1 Rec', 'Prom P1', 'P2 N1', 'P2 N2', 'P2 Rec', 'Prom P2', 'Prom Gral', 'Condición', 'FINAL'];
+  const headers = [
+    'LP',
+    'Apellido y Nombre',
+    'P1 N1',
+    'P1 N2',
+    'P1 Rec',
+    'Prom P1',
+    'P2 N1',
+    'P2 N2',
+    'P2 Rec',
+    'Prom P2',
+    'Prom Parcial',
+    'FINAL',
+    'Prom Gral',
+    'Rec Final',
+    'Prom Final',
+    'Condición'
+  ];
   const exportRows = [];
 
   container.querySelectorAll('tbody tr').forEach((tr, idx) => {
     const baseRow = fallbackRows[idx] || {};
     const raw = {};
-    tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
+    tr.querySelectorAll('input.grade-input:not([data-final]):not([data-rec-final])').forEach(inp => {
       raw[inp.dataset.f] = inp.value.trim();
     });
     const finInp = tr.querySelector('input.final-grade-input');
-    const finalVal = finInp ? finInp.value.trim() : String(baseRow.FINAL || '').trim();
+    const recFinInp = tr.querySelector('input.rec-final-grade-input');
+    raw.FINAL = finInp ? finInp.value.trim() : String(baseRow.FINAL || '').trim();
+    raw.REC_FINAL = recFinInp ? recFinInp.value.trim() : String(baseRow.REC_FINAL || '').trim();
+
     const live = computeLiveRow(raw, subjectObj, cfg);
     const fmt = v => (v === '' || v === null || v === undefined ? '-' : v);
 
@@ -2962,9 +3075,12 @@ function collectCurrentGradesTableData(container, fallbackRows, subjectObj, cfg)
       fmt(raw.P2_N2),
       raw.P2_Rec ? fmt(raw.P2_Rec) : '-',
       fmt(live.promP2),
-      fmt(live.promFinal),
-      live.condicion,
-      finalVal ? fmt(finalVal) : '-'
+      fmt(live.promedioParcial),
+      raw.FINAL ? fmt(raw.FINAL) : '-',
+      fmt(live.promedioGeneral),
+      raw.REC_FINAL ? fmt(raw.REC_FINAL) : '-',
+      fmt(live.promedioFinal),
+      live.condicion
     ]);
   });
 
@@ -3135,21 +3251,38 @@ async function renderGradesTab(main) {
                   <th>P2 N2</th>
                   <th>P2 Rec</th>
                   <th>Prom P2</th>
-                  <th>Prom Gral</th>
-                  <th>Condición</th>
+                  <th>Prom Parcial</th>
                   <th>FINAL</th>
+                  <th>Prom Gral</th>
+                  <th>Rec Final</th>
+                  <th>Prom Final</th>
+                  <th>Condición</th>
                 </tr>
               </thead>
               <tbody>
                 ${rows.map((r, idx) => {
                   const rowBaja = String(r.Estado || '').toLowerCase() === 'baja';
                   const dis = isLocked || rowBaja ? 'disabled' : '';
-                  const liveInit = computeLiveRow(r, effectiveSubject, state.cache.config || {});
-                  const finEditable = isAdmin && !rowBaja && canAdminEditFinalForRow(liveInit, effectiveSubject);
-                  const finVal = r.FINAL !== undefined && r.FINAL !== null ? r.FINAL : '';
+                  const initRaw = {
+                    P1_N1: r.P1_N1,
+                    P1_N2: r.P1_N2,
+                    P1_Rec: r.P1_Rec,
+                    P2_N1: r.P2_N1,
+                    P2_N2: r.P2_N2,
+                    P2_Rec: r.P2_Rec,
+                    FINAL: r.FINAL !== undefined && r.FINAL !== null ? r.FINAL : '',
+                    REC_FINAL: r.REC_FINAL !== undefined && r.REC_FINAL !== null ? r.REC_FINAL : ''
+                  };
+                  const liveInit = computeLiveRow(initRaw, effectiveSubject, state.cache.config || {});
+                  const perms = getGradePermissionsForRow(liveInit, initRaw, effectiveSubject, state.cache.config || {}, isAdmin, rowBaja);
+
                   const finalCellHtml = isAdmin
-                    ? `<input class="grade-input final-grade-input" data-final="1" value="${escapeAttr(finVal)}" ${finEditable ? '' : 'disabled'} />`
-                    : `<span>${finVal === '' ? '-' : escapeHtml(finVal)}</span>`;
+                    ? `<input class="grade-input final-grade-input" data-final="1" value="${escapeAttr(initRaw.FINAL)}" ${perms.finalEditable ? '' : 'disabled'} />`
+                    : `<span>${initRaw.FINAL === '' ? '-' : escapeHtml(initRaw.FINAL)}</span>`;
+
+                  const recFinalCellHtml = isAdmin
+                    ? `<input class="grade-input rec-final-grade-input" data-rec-final="1" value="${escapeAttr(initRaw.REC_FINAL)}" ${perms.recFinalEditable ? '' : 'disabled'} />`
+                    : `<span>${initRaw.REC_FINAL === '' ? '-' : escapeHtml(initRaw.REC_FINAL)}</span>`;
 
                   return `
                     <tr data-row-idx="${idx}">
@@ -3158,14 +3291,17 @@ async function renderGradesTab(main) {
                       <td><input class="grade-input" data-f="P1_N1" value="${escapeAttr(r.P1_N1)}" ${dis} /></td>
                       <td><input class="grade-input" data-f="P1_N2" value="${escapeAttr(r.P1_N2)}" ${dis} /></td>
                       <td><input class="grade-input" data-f="P1_Rec" value="${escapeAttr(r.P1_Rec)}" ${dis} /></td>
-                      <td class="cell-p1"><strong>${r.Prom_P1 === '' ? '-' : r.Prom_P1}</strong></td>
+                      <td class="cell-p1"><strong>${liveInit.promP1 === '' ? '-' : liveInit.promP1}</strong></td>
                       <td><input class="grade-input" data-f="P2_N1" value="${escapeAttr(r.P2_N1)}" ${dis} /></td>
                       <td><input class="grade-input" data-f="P2_N2" value="${escapeAttr(r.P2_N2)}" ${dis} /></td>
                       <td><input class="grade-input" data-f="P2_Rec" value="${escapeAttr(r.P2_Rec)}" ${dis} /></td>
-                      <td class="cell-p2"><strong>${r.Prom_P2 === '' ? '-' : r.Prom_P2}</strong></td>
-                      <td class="cell-pf"><strong>${r.Prom_Final === '' ? '-' : r.Prom_Final}</strong></td>
-                      <td class="cell-cond"><span class="badge badge-info">${escapeHtml(rowBaja ? 'Baja' : (r.Condicion || 'Cursando'))}</span></td>
+                      <td class="cell-p2"><strong>${liveInit.promP2 === '' ? '-' : liveInit.promP2}</strong></td>
+                      <td class="cell-pp"><strong>${liveInit.promedioParcial === '' ? '-' : liveInit.promedioParcial}</strong></td>
                       <td class="cell-final">${finalCellHtml}</td>
+                      <td class="cell-pg"><strong>${liveInit.promedioGeneral === '' ? '-' : liveInit.promedioGeneral}</strong></td>
+                      <td class="cell-rec-final">${recFinalCellHtml}</td>
+                      <td class="cell-pf"><strong>${liveInit.promedioFinal === '' ? '-' : liveInit.promedioFinal}</strong></td>
+                      <td class="cell-cond"><span class="badge badge-info">${escapeHtml(rowBaja ? 'Baja' : liveInit.condicion)}</span></td>
                     </tr>
                   `;
                 }).join('')}
@@ -3177,30 +3313,46 @@ async function renderGradesTab(main) {
 
       const recalcRow = tr => {
         const raw = {};
-        tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
+        tr.querySelectorAll('input.grade-input:not([data-final]):not([data-rec-final])').forEach(inp => {
           raw[inp.dataset.f] = inp.value;
         });
+        const finInp = tr.querySelector('input.final-grade-input');
+        const recFinInp = tr.querySelector('input.rec-final-grade-input');
+        raw.FINAL = finInp ? finInp.value : '';
+        raw.REC_FINAL = recFinInp ? recFinInp.value : '';
+
         const live = computeLiveRow(raw, effectiveSubject, state.cache.config || {});
-        tr.querySelector('.cell-p1').innerHTML = `<strong>${live.promP1 === '' ? '-' : live.promP1}</strong>`;
-        tr.querySelector('.cell-p2').innerHTML = `<strong>${live.promP2 === '' ? '-' : live.promP2}</strong>`;
-        tr.querySelector('.cell-pf').innerHTML = `<strong>${live.promFinal === '' ? '-' : live.promFinal}</strong>`;
-        tr.querySelector('.cell-cond').innerHTML = `<span class="badge badge-info">${escapeHtml(live.condicion)}</span>`;
+        const perms = getGradePermissionsForRow(live, raw, effectiveSubject, state.cache.config || {}, isAdmin, false);
 
         if (isAdmin) {
-          const finInp = tr.querySelector('input.final-grade-input');
           if (finInp) {
-            const allowed = canAdminEditFinalForRow(live, effectiveSubject);
-            finInp.disabled = !allowed;
-            if (!allowed) {
+            finInp.disabled = !perms.finalEditable;
+            if (!perms.finalEditable) {
               finInp.value = '';
+              raw.FINAL = '';
+            }
+          }
+          if (recFinInp) {
+            recFinInp.disabled = !perms.recFinalEditable;
+            if (!perms.recFinalEditable) {
+              recFinInp.value = '';
+              raw.REC_FINAL = '';
             }
           }
         }
+
+        const finalLive = computeLiveRow(raw, effectiveSubject, state.cache.config || {});
+        tr.querySelector('.cell-p1').innerHTML = `<strong>${finalLive.promP1 === '' ? '-' : finalLive.promP1}</strong>`;
+        tr.querySelector('.cell-p2').innerHTML = `<strong>${finalLive.promP2 === '' ? '-' : finalLive.promP2}</strong>`;
+        tr.querySelector('.cell-pp').innerHTML = `<strong>${finalLive.promedioParcial === '' ? '-' : finalLive.promedioParcial}</strong>`;
+        tr.querySelector('.cell-pg').innerHTML = `<strong>${finalLive.promedioGeneral === '' ? '-' : finalLive.promedioGeneral}</strong>`;
+        tr.querySelector('.cell-pf').innerHTML = `<strong>${finalLive.promedioFinal === '' ? '-' : finalLive.promedioFinal}</strong>`;
+        tr.querySelector('.cell-cond').innerHTML = `<span class="badge badge-info">${escapeHtml(finalLive.condicion)}</span>`;
       };
 
       container.querySelectorAll('tbody tr').forEach(tr => {
         recalcRow(tr);
-        tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
+        tr.querySelectorAll('input.grade-input').forEach(inp => {
           inp.addEventListener('input', () => recalcRow(tr));
         });
       });
@@ -3222,21 +3374,53 @@ async function renderGradesTab(main) {
 
       document.getElementById('btn-save-all-grades').addEventListener('click', async () => {
         const saveBtn = document.getElementById('btn-save-all-grades');
-        saveBtn.disabled = true;
         const items = [];
+        let validationError = '';
+
         container.querySelectorAll('tbody tr').forEach((tr, i) => {
+          if (validationError) return;
           if (String(rows[i].Estado || '').toLowerCase() === 'baja') return;
-          const item = { LP_Alumno: rows[i].LP_Alumno };
-          tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
-            item[inp.dataset.f] = inp.value.trim();
+
+          const item = { ID_Aula: idAula, LP_Alumno: rows[i].LP_Alumno };
+          tr.querySelectorAll('input.grade-input:not([data-final]):not([data-rec-final])').forEach(inp => {
+            if (validationError) return;
+            const rawVal = inp.value.trim();
+            if (!isValidGradeText(rawVal)) {
+              validationError = `Nota inválida (${rawVal}) en ${rows[i].Apellido}, ${rows[i].Nombre}. Debe estar entre 1 y 10.`;
+              inp.focus();
+              return;
+            }
+            item[inp.dataset.f] = rawVal.replace(',', '.');
           });
+          if (validationError) return;
+
           if (isAdmin) {
             const finInp = tr.querySelector('input.final-grade-input');
-            item.FINAL = finInp && !finInp.disabled ? finInp.value.trim() : '';
+            const recFinInp = tr.querySelector('input.rec-final-grade-input');
+            const finVal = finInp && !finInp.disabled ? finInp.value.trim() : '';
+            const recFinVal = recFinInp && !recFinInp.disabled ? recFinInp.value.trim() : '';
+            if (!isValidGradeText(finVal)) {
+              validationError = `Nota FINAL inválida (${finVal}) en ${rows[i].Apellido}, ${rows[i].Nombre}. Debe estar entre 1 y 10.`;
+              if (finInp) finInp.focus();
+              return;
+            }
+            if (!isValidGradeText(recFinVal)) {
+              validationError = `Nota Rec. Final inválida (${recFinVal}) en ${rows[i].Apellido}, ${rows[i].Nombre}. Debe estar entre 1 y 10.`;
+              if (recFinInp) recFinInp.focus();
+              return;
+            }
+            item.FINAL = finVal.replace(',', '.');
+            item.REC_FINAL = recFinVal.replace(',', '.');
           }
           items.push(item);
         });
 
+        if (validationError) {
+          showToast(validationError, 'error');
+          return;
+        }
+
+        saveBtn.disabled = true;
         try {
           const res = await apiPost('saveGradesBatch', { ID_Materia: idMateria, items }, { blockerText: 'Guardando calificaciones...' });
           showToast(`Calificaciones guardadas (${res.count} registros).`, 'success');
@@ -3268,11 +3452,13 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
   container.querySelectorAll('tbody tr').forEach((tr, idx) => {
     const baseRow = rows[idx] || {};
     const raw = {};
-    tr.querySelectorAll('input.grade-input:not([data-final])').forEach(inp => {
+    tr.querySelectorAll('input.grade-input:not([data-final]):not([data-rec-final])').forEach(inp => {
       raw[inp.dataset.f] = inp.value.trim();
     });
     const finInp = tr.querySelector('input.final-grade-input');
-    const finalVal = finInp ? finInp.value.trim() : String(baseRow.FINAL || '').trim();
+    const recFinInp = tr.querySelector('input.rec-final-grade-input');
+    raw.FINAL = finInp ? finInp.value.trim() : String(baseRow.FINAL || '').trim();
+    raw.REC_FINAL = recFinInp ? recFinInp.value.trim() : String(baseRow.REC_FINAL || '').trim();
     const live = computeLiveRow(raw, subjectObj, cfg);
 
     bodyRows.push(`
@@ -3288,8 +3474,11 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
         <td class="num">${escapeHtml(fmt(raw.P2_N2))}</td>
         <td class="num">${escapeHtml(raw.P2_Rec ? fmt(raw.P2_Rec) : '-')}</td>
         <td class="num"><strong>${escapeHtml(fmt(live.promP2))}</strong></td>
-        <td class="num"><strong>${escapeHtml(fmt(live.promFinal))}</strong></td>
-        <td class="num"><strong>${escapeHtml(finalVal ? fmt(finalVal) : '-')}</strong></td>
+        <td class="num"><strong>${escapeHtml(fmt(live.promedioParcial))}</strong></td>
+        <td class="num"><strong>${escapeHtml(raw.FINAL ? fmt(raw.FINAL) : '-')}</strong></td>
+        <td class="num"><strong>${escapeHtml(fmt(live.promedioGeneral))}</strong></td>
+        <td class="num"><strong>${escapeHtml(raw.REC_FINAL ? fmt(raw.REC_FINAL) : '-')}</strong></td>
+        <td class="num"><strong>${escapeHtml(fmt(live.promedioFinal))}</strong></td>
       </tr>
     `);
   });
@@ -3301,8 +3490,8 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
       <meta charset="UTF-8" />
       <title>Planilla Aula · ${escapeHtml(meta.Nombre_Materia || idMateria)}</title>
       <style>
-        @page { size: A4 portrait; margin: 10mm; }
-        body { font-family: Arial, sans-serif; margin: 0; color: #0f172a; font-size: 10px; }
+        @page { size: A4 landscape; margin: 10mm; }
+        body { font-family: Arial, sans-serif; margin: 0; color: #0f172a; font-size: 9.5px; }
         .full-banner {
           width: 100%;
           border-bottom: 2px solid #0f172a;
@@ -3327,14 +3516,14 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
           margin-bottom: 8px;
           font-size: 10px;
         }
-        table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
-        th, td { border: 1px solid #64748b; padding: 3px 5px; }
+        table { width: 100%; border-collapse: collapse; font-size: 9px; }
+        th, td { border: 1px solid #64748b; padding: 3px 4px; }
         th { background: #e2e8f0; text-align: left; }
         .num { text-align: center; }
         .prom-p1-col { border-right: 2px solid #0f172a; }
         .p2-n1-col { border-left: 2px solid #0f172a; }
         .signature-box {
-          margin-top: 24px;
+          margin-top: 20px;
           display: flex;
           justify-content: flex-end;
         }
@@ -3349,7 +3538,7 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
     </head>
     <body>
       <div class="full-banner">
-        ${escudo ? `<img class="banner-escudo" src="${escudo}" alt="Escudo" />` : ''}
+        ${escudo ? `<img class="banner-escudo" src="${escapeAttr(escudo)}" alt="Escudo" />` : ''}
         <div>
           <div class="banner-title">${escapeHtml(inst)}</div>
           <div class="banner-sub">Emitido: ${escapeHtml(issuedAt)}</div>
@@ -3374,12 +3563,15 @@ function exportAulaSinglePagePdf(container, rows, subjectObj, cfg, meta, idAula,
             <th class="num">P2 N2</th>
             <th class="num">P2 Rec</th>
             <th class="num">Prom P2</th>
-            <th class="num">Prom Gral</th>
+            <th class="num">Prom Parcial</th>
             <th class="num">FINAL</th>
+            <th class="num">Prom Gral</th>
+            <th class="num">Rec Final</th>
+            <th class="num">Prom Final</th>
           </tr>
         </thead>
         <tbody>
-          ${bodyRows.join('') || '<tr><td colspan="13">Sin alumnos activos.</td></tr>'}
+          ${bodyRows.join('') || '<tr><td colspan="16">Sin alumnos activos.</td></tr>'}
         </tbody>
       </table>
       <div class="signature-box">
@@ -3414,6 +3606,9 @@ function getFailedPeriodsForReportRow(row) {
 }
 
 function buildAplazadosList(data) {
+  if (Array.isArray(data.aplazados) && data.aplazados.length > 0) {
+    return data.aplazados.slice().sort(sortByApellidoNombre);
+  }
   const sourceRows = Array.isArray(data.promocionalesAFinal) ? data.promocionalesAFinal : [];
   const grouped = new Map();
 
@@ -3434,7 +3629,7 @@ function buildAplazadosList(data) {
       Nombre_Aula: r.Nombre_Aula || '-',
       Nombre_Materia: r.Nombre_Materia || '-',
       Profesor: r.Profesor || 'Sin asignar',
-      Nota_Aplazada: failed.join(' - ')
+      Nota_Aplazada: failed.join(' · ')
     });
   });
 
@@ -3487,7 +3682,7 @@ async function renderReportsTab(main) {
         r.Profesor || 'Sin asignar',
         r.Prom_P1 || '-',
         r.Prom_P2 || '-',
-        r.Condicion || 'No promocional'
+        r.Condicion || 'A final'
       ]);
     } else if (state.activeReportSubtab === 'aplazados') {
       const list = buildAplazadosList(data);
@@ -3509,8 +3704,17 @@ async function renderReportsTab(main) {
     } else if (state.activeReportSubtab === 'merito') {
       const list = data.ordenMerito || [];
       reportTitle = 'Orden de Mérito';
-      headers = ['Puesto', 'LP', 'Apellido', 'Nombre', 'Aula', 'Especialidad', 'Promedio General', 'Materias'];
-      rows = list.map(r => [r.Puesto, r.LP, r.Apellido, r.Nombre, r.Nombre_Aula, r.Especialidad, r.Promedio_General, r.Materias_Evaluadas]);
+      headers = ['Puesto', 'LP', 'Apellido', 'Nombre', 'Aula', 'Especialidad', 'Promedio Final', 'Materias'];
+      rows = list.map(r => [
+        r.Puesto,
+        r.LP,
+        r.Apellido,
+        r.Nombre,
+        r.Nombre_Aula,
+        r.Especialidad,
+        r.Promedio_Final !== undefined && r.Promedio_Final !== '' ? r.Promedio_Final : r.Promedio_General,
+        r.Materias_Evaluadas
+      ]);
     } else if (state.activeReportSubtab === 'dragoneantes') {
       const list = data.dragoneantes || [];
       reportTitle = 'Dragoneantes (1er Período)';
@@ -3521,9 +3725,11 @@ async function renderReportsTab(main) {
         P1_N1: '1ª Nota del 1er Período',
         P1_N2: '2ª Nota del 1er Período',
         P2_N1: '1ª Nota del 2do Período',
-        P2_N2: '2ª Nota del 2do Período'
+        P2_N2: '2ª Nota del 2do Período',
+        FINAL: 'Nota de Final',
+        REC_FINAL: 'Recuperatorio de Final'
       };
-      const selectedField = state.selectedMissingGrade || 'P1_N1';
+      const selectedField = mapLabels[state.selectedMissingGrade] ? state.selectedMissingGrade : 'P1_N1';
       const list = (data.faltantesPorNota && data.faltantesPorNota[selectedField]) || [];
       fileBaseName = `Faltantes_${selectedField}`;
       reportTitle = `Notas Faltantes - ${mapLabels[selectedField]}`;
@@ -3547,6 +3753,8 @@ async function renderReportsTab(main) {
           <option value="P1_N2" ${state.selectedMissingGrade === 'P1_N2' ? 'selected' : ''}>2ª Nota del 1er Período</option>
           <option value="P2_N1" ${state.selectedMissingGrade === 'P2_N1' ? 'selected' : ''}>1ª Nota del 2do Período</option>
           <option value="P2_N2" ${state.selectedMissingGrade === 'P2_N2' ? 'selected' : ''}>2ª Nota del 2do Período</option>
+          <option value="FINAL" ${state.selectedMissingGrade === 'FINAL' ? 'selected' : ''}>Nota de Final</option>
+          <option value="REC_FINAL" ${state.selectedMissingGrade === 'REC_FINAL' ? 'selected' : ''}>Recuperatorio de Final</option>
         </select>
       </div>
     ` : '';
@@ -3668,7 +3876,7 @@ function exportTableToPdf(reportTitle, headerLines, headers, rows) {
       <section class="rep-page" style="${breakStyle}">
         <div class="doc-header">
           <div class="brand-row">
-            ${escudo ? `<img class="doc-escudo" src="${escudo}" alt="Escudo" />` : ''}
+            ${escudo ? `<img class="doc-escudo" src="${escapeAttr(escudo)}" alt="Escudo" />` : ''}
             <div>
               <div class="doc-inst">${escapeHtml(inst)}</div>
               <h2>${escapeHtml(reportTitle)}</h2>
@@ -3732,7 +3940,7 @@ function bindExportButtons(fileBaseName, reportTitle, headers, rows) {
 }
 
 /* =========================================================================
- * 8. CONFIGURACIÓN (ESCUDO, HORARIOS CHAPERO, RECUPERACIÓN, EXPORTAR Y BLANQUEO)
+ * 8. CONFIGURACIÓN
  * ========================================================================= */
 
 function estimateBase64Bytes(dataUrl) {
@@ -3759,44 +3967,69 @@ function compressShieldFile(file) {
       img.onerror = () => reject(new Error('La imagen seleccionada está dañada o corrupta.'));
       img.onload = () => {
         try {
-          const maxDim = 256;
-          let w = img.width;
-          let h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w >= h) {
-              h = Math.round((h * maxDim) / w);
-              w = maxDim;
-            } else {
-              w = Math.round((w * maxDim) / h);
-              h = maxDim;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.clearRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
+          const dimSteps = [220, 160, 128, 96];
+          let finalDataUrl = '';
+          let finalW = img.width;
+          let finalH = img.height;
 
-          const outMime = file.type === 'image/png' ? 'image/png' : 'image/webp';
-          let quality = 0.82;
-          let dataUrl = canvas.toDataURL(outMime, quality);
-
-          if (outMime === 'image/webp') {
-            while (estimateBase64Bytes(dataUrl) > 95000 && quality > 0.4) {
-              quality -= 0.1;
-              dataUrl = canvas.toDataURL('image/webp', quality);
+          for (let d = 0; d < dimSteps.length; d++) {
+            const maxDim = dimSteps[d];
+            let w = img.width;
+            let h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w >= h) {
+                h = Math.round((h * maxDim) / w);
+                w = maxDim;
+              } else {
+                w = Math.round((w * maxDim) / h);
+                h = maxDim;
+              }
             }
+
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+
+            if (file.type === 'image/png') {
+              const pngUrl = canvas.toDataURL('image/png');
+              if (pngUrl.length <= MAX_SHIELD_CELL_CHARS) {
+                finalDataUrl = pngUrl;
+                finalW = w;
+                finalH = h;
+                break;
+              }
+            }
+
+            const mimes = ['image/webp', 'image/jpeg'];
+            for (let m = 0; m < mimes.length; m++) {
+              let quality = 0.85;
+              while (quality >= 0.35) {
+                const candidate = canvas.toDataURL(mimes[m], quality);
+                if (candidate.length <= MAX_SHIELD_CELL_CHARS) {
+                  finalDataUrl = candidate;
+                  finalW = w;
+                  finalH = h;
+                  break;
+                }
+                quality -= 0.1;
+              }
+              if (finalDataUrl) break;
+            }
+            if (finalDataUrl) break;
           }
-          if (estimateBase64Bytes(dataUrl) > 160000) {
-            dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+
+          if (!finalDataUrl || finalDataUrl.length > MAX_SHIELD_CELL_CHARS) {
+            return reject(new Error('El escudo sigue siendo demasiado pesado para guardarse en la planilla. Probá con una imagen más simple.'));
           }
 
           resolve({
-            dataUrl,
-            bytes: estimateBase64Bytes(dataUrl),
-            width: w,
-            height: h
+            dataUrl: finalDataUrl,
+            bytes: estimateBase64Bytes(finalDataUrl),
+            width: finalW,
+            height: finalH
           });
         } catch (_) {
           reject(new Error('No se pudo comprimir el escudo.'));
@@ -3886,7 +4119,7 @@ async function renderConfigTab(main) {
             <button type="button" class="btn btn-danger-outline btn-sm" id="btn-clear-shield">Borrar escudo</button>
           </div>
           <div id="shield-preview-wrap" class="escudo-preview-box" style="margin-top:6px;">
-            <img id="shield-preview-img" class="escudo-preview-img ${currentShield ? '' : 'hidden'}" ${currentShield ? `src="${currentShield}"` : ''} alt="Vista previa escudo" />
+            <img id="shield-preview-img" class="escudo-preview-img ${currentShield ? '' : 'hidden'}" ${currentShield ? `src="${escapeAttr(currentShield)}"` : ''} alt="Vista previa escudo" />
             <div id="shield-preview-info" class="item-meta">
               ${currentShield ? `Escudo cargado (${Math.round(estimateBase64Bytes(currentShield) / 1024)} KB)` : 'Sin escudo cargado (se mostrará solo el nombre institucional).'}
             </div>
@@ -4099,60 +4332,69 @@ async function exportSingleAulaAllSubjectsPdf(aula, allSubjects, cfg, onProgress
     throw new Error(`No hay materias activas configuradas para la especialidad ${esp || 'del aula'}.`);
   }
 
+  const win = window.open('', '_blank');
+  if (!win) {
+    throw new Error('Permití las ventanas emergentes para exportar el PDF del aula.');
+  }
+  win.document.write('<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"><title>Generando actas...</title></head><body style="font-family:Arial,sans-serif;padding:24px;">Generando actas del aula, por favor esperá...</body></html>');
+
   const inst = getInstitutionName(cfg);
   const ciclo = cfg.Ciclo_Lectivo || '';
   const escudo = String(cfg.Escudo || '').trim();
   const actas = [];
 
-  for (let i = 0; i < eligibleSubjects.length; i++) {
-    const mat = eligibleSubjects[i];
-    if (onProgress) {
-      const pct = 10 + Math.round((i / eligibleSubjects.length) * 75);
-      onProgress(pct, `Consultando ${mat.Nombre_Materia} (${i + 1}/${eligibleSubjects.length})...`);
+  try {
+    for (let i = 0; i < eligibleSubjects.length; i++) {
+      const mat = eligibleSubjects[i];
+      if (onProgress) {
+        const pct = 10 + Math.round((i / eligibleSubjects.length) * 75);
+        onProgress(pct, `Consultando ${mat.Nombre_Materia} (${i + 1}/${eligibleSubjects.length})...`);
+      }
+
+      const resp = await apiPost(
+        'getGradesForAssignment',
+        { ID_Aula: aula.ID_Aula, ID_Materia: mat.ID_Materia },
+        { block: false }
+      );
+      const meta = resp.meta || {};
+      const rows = (resp.rows || [])
+        .filter(r => String(r.Estado || 'Alta').toLowerCase() !== 'baja')
+        .sort((a, b) => sortByApellidoNombre({ Apellido: a.Apellido, Nombre: a.Nombre }, { Apellido: b.Apellido, Nombre: b.Nombre }));
+
+      actas.push({
+        instituto: meta.instituto || inst,
+        cicloLectivo: meta.cicloLectivo || ciclo,
+        Nombre_Aula: meta.Nombre_Aula || aula.Nombre_Aula,
+        Especialidad: meta.Especialidad || aula.Especialidad || '',
+        Nombre_Materia: meta.Nombre_Materia || mat.Nombre_Materia,
+        Profesor: meta.Profesor || 'Sin asignar',
+        alumnos: rows.map(r => ({
+          LP: r.LP_Alumno,
+          Apellido_Nombre: `${r.Apellido || ''}, ${r.Nombre || ''}`,
+          P1_N1: r.P1_N1,
+          P1_N2: r.P1_N2,
+          P1_Rec: r.P1_Rec,
+          Prom_P1: r.Prom_P1,
+          P2_N1: r.P2_N1,
+          P2_N2: r.P2_N2,
+          P2_Rec: r.P2_Rec,
+          Prom_P2: r.Prom_P2,
+          Promedio_Parcial: r.Promedio_Parcial,
+          FINAL: r.FINAL,
+          Promedio_General: r.Promedio_General,
+          REC_FINAL: r.REC_FINAL,
+          Prom_Final: r.Promedio_Final !== undefined ? r.Promedio_Final : r.Prom_Final,
+          Condicion: r.Condicion,
+          Estado: r.Estado
+        }))
+      });
     }
-
-    const resp = await apiPost(
-      'getGradesForAssignment',
-      { ID_Aula: aula.ID_Aula, ID_Materia: mat.ID_Materia },
-      { block: false }
-    );
-    const meta = resp.meta || {};
-    const rows = (resp.rows || [])
-      .filter(r => String(r.Estado || 'Alta').toLowerCase() !== 'baja')
-      .sort((a, b) => sortByApellidoNombre({ Apellido: a.Apellido, Nombre: a.Nombre }, { Apellido: b.Apellido, Nombre: b.Nombre }));
-
-    actas.push({
-      instituto: meta.instituto || inst,
-      cicloLectivo: meta.cicloLectivo || ciclo,
-      Nombre_Aula: meta.Nombre_Aula || aula.Nombre_Aula,
-      Especialidad: meta.Especialidad || aula.Especialidad || '',
-      Nombre_Materia: meta.Nombre_Materia || mat.Nombre_Materia,
-      Profesor: meta.Profesor || 'Sin asignar',
-      alumnos: rows.map(r => ({
-        LP: r.LP_Alumno,
-        Apellido_Nombre: `${r.Apellido || ''}, ${r.Nombre || ''}`,
-        P1_N1: r.P1_N1,
-        P1_N2: r.P1_N2,
-        P1_Rec: r.P1_Rec,
-        Prom_P1: r.Prom_P1,
-        P2_N1: r.P2_N1,
-        P2_N2: r.P2_N2,
-        P2_Rec: r.P2_Rec,
-        Prom_P2: r.Prom_P2,
-        Prom_Final: r.Prom_Final,
-        Condicion: r.Condicion,
-        FINAL: r.FINAL,
-        Estado: r.Estado
-      }))
-    });
+  } catch (err) {
+    try { win.close(); } catch (_) {}
+    throw err;
   }
 
   if (onProgress) onProgress(90, 'Armando documento PDF...');
-
-  const win = window.open('', '_blank');
-  if (!win) {
-    throw new Error('Permití las ventanas emergentes para exportar el PDF del aula.');
-  }
 
   const fmtCell = val => (val === '' || val === null || val === undefined ? '-' : val);
   const issuedAt = formatNowDateTime();
@@ -4163,7 +4405,7 @@ async function exportSingleAulaAllSubjectsPdf(aula, allSubjects, cfg, onProgress
       <div class="acta-page" style="${pageBreakStyle}">
         <div class="acta-header">
           <div class="brand-row">
-            ${escudo ? `<img class="doc-escudo" src="${escudo}" alt="Escudo" />` : ''}
+            ${escudo ? `<img class="doc-escudo" src="${escapeAttr(escudo)}" alt="Escudo" />` : ''}
             <div>
               <div class="instituto">${escapeHtml(acta.instituto)}${acta.cicloLectivo ? ` · Ciclo Lectivo ${escapeHtml(acta.cicloLectivo)}` : ''}</div>
               <div class="emitido">Emitido: ${escapeHtml(issuedAt)} · Hoja ${idx + 1} de ${actas.length}</div>
@@ -4189,9 +4431,12 @@ async function exportSingleAulaAllSubjectsPdf(aula, allSubjects, cfg, onProgress
               <th class="num">P2 N2</th>
               <th class="num">P2 Rec</th>
               <th class="num">Prom P2</th>
-              <th class="num">Prom Gral</th>
-              <th>Condición</th>
+              <th class="num">Prom Parcial</th>
               <th class="num">FINAL</th>
+              <th class="num">Prom Gral</th>
+              <th class="num">Rec Final</th>
+              <th class="num">Prom Final</th>
+              <th>Condición</th>
             </tr>
           </thead>
           <tbody>
@@ -4208,17 +4453,21 @@ async function exportSingleAulaAllSubjectsPdf(aula, allSubjects, cfg, onProgress
                 <td class="num">${escapeHtml(fmtCell(al.P2_N2))}</td>
                 <td class="num">${escapeHtml(al.P2_Rec ? fmtCell(al.P2_Rec) : '-')}</td>
                 <td class="num"><strong>${escapeHtml(fmtCell(al.Prom_P2))}</strong></td>
+                <td class="num"><strong>${escapeHtml(fmtCell(al.Promedio_Parcial))}</strong></td>
+                <td class="num"><strong>${escapeHtml(al.FINAL ? fmtCell(al.FINAL) : '-')}</strong></td>
+                <td class="num"><strong>${escapeHtml(fmtCell(al.Promedio_General))}</strong></td>
+                <td class="num"><strong>${escapeHtml(al.REC_FINAL ? fmtCell(al.REC_FINAL) : '-')}</strong></td>
                 <td class="num"><strong>${escapeHtml(fmtCell(al.Prom_Final))}</strong></td>
                 <td>${escapeHtml(fmtCell(al.Condicion))}</td>
-                <td class="num"><strong>${escapeHtml(al.FINAL ? fmtCell(al.FINAL) : '-')}</strong></td>
               </tr>
-            `).join('') || '<tr><td colspan="14">Sin alumnos activos en esta aula.</td></tr>'}
+            `).join('') || '<tr><td colspan="17">Sin alumnos activos en esta aula.</td></tr>'}
           </tbody>
         </table>
       </div>
     `;
   }).join('');
 
+  win.document.open();
   win.document.write(`
     <!DOCTYPE html>
     <html lang="es">
@@ -4234,8 +4483,8 @@ async function exportSingleAulaAllSubjectsPdf(aula, allSubjects, cfg, onProgress
         .instituto { font-size: 14px; font-weight: bold; }
         .emitido { font-size: 10px; color: #475569; }
         .meta-grid { display: flex; flex-wrap: wrap; gap: 18px; font-size: 11px; background: #f1f5f9; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; }
-        table { width: 100%; border-collapse: collapse; font-size: 10px; }
-        th, td { border: 1px solid #94a3b8; padding: 3px 5px; text-align: left; }
+        table { width: 100%; border-collapse: collapse; font-size: 9px; }
+        th, td { border: 1px solid #94a3b8; padding: 3px 4px; text-align: left; }
         th { background: #e2e8f0; }
         .num { text-align: center; }
       </style>

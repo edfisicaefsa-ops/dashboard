@@ -1,9 +1,7 @@
-const CACHE_NAME = 'efsa-academico-v2026-11-25-3';
+const CACHE_NAME = 'efsa-academico-v2026-12-03-2';
+const CORE_ASSETS = ['./', './index.html', './styles.css', './app.js'];
 const ASSETS_TO_CACHE = [
-  './',
-  './index.html',
-  './styles.css',
-  './app.js',
+  ...CORE_ASSETS,
   './manifest.json',
   './icon-192.png',
   './icon-512.png'
@@ -31,15 +29,19 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (req.mode === 'navigate') {
+  const isCoreAsset = CORE_ASSETS.some(asset => url.pathname.endsWith(asset.replace('./', '/')));
+
+  if (req.mode === 'navigate' || isCoreAsset) {
     event.respondWith(
       fetch(req)
         .then(res => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
+          }
           return res;
         })
-        .catch(() => caches.match('./index.html'))
+        .catch(() => caches.match(req).then(cached => cached || caches.match('./index.html')))
     );
     return;
   }

@@ -429,6 +429,7 @@ input:focus, select:focus, textarea:focus {
 .table-wrap {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -458,11 +459,10 @@ tbody tr.clickable:hover {
   background: var(--surface-2);
 }
 
-/* Permite que motivos largos envuelvan sin desbordar la tabla */
-td:nth-child(4):not(:last-child),
-td:nth-child(5):last-child {
+/* Permite que motivos o listados multilínea envuelvan sin desbordar */
+.multiline-cell {
   white-space: normal;
-  min-width: 140px;
+  min-width: 160px;
 }
 
 .grade-input {
